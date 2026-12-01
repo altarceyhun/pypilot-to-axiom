@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/altarceyhun/pypilot-to-axiom/compare/v0.1.0...v0.2.0) (2026-12-01)
+
+
+### Features
+
+* new logo, p → R ([b34d444](https://github.com/altarceyhun/pypilot-to-axiom/commit/b34d444d2863e0edf5e47eed8a10a489ec2e7b44))
+
 ## 0.1.0 (2026-12-01)
 
 First release.
