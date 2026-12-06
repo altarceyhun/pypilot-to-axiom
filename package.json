@@ -48,7 +48,10 @@
   },
   "signalk": {
     "displayName": "pypilot to Axiom (experimental)",
-    "appIcon": "./icon.svg"
+    "appIcon": "./icon.svg",
+    "recommends": [
+      "@altarceyhun/pypilot-to-st6002"
+    ]
   },
   "contributors": [
     "Thomas Christoffel (signalk-raymarine-pilot-bridge)"
