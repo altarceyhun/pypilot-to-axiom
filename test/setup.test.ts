@@ -214,6 +214,28 @@ describe('MDS queries from our Axiom', () => {
     expect(sent[0]).toMatchObject({ pgn: PGN.seatalk, dst: 6 })
   })
 
+  it('answers sub-command 01 with no data types of its own', () => {
+    const { bridge, sent } = setup(STANDBY)
+    bridge.handle(from('00 00 ef 01 ff ff ff ff ff ff 04 01 3b 07 03 04 04 f0 85 05 01'))
+    expect(sent.map((m) => m.data)).toEqual([hex('3b 9f f0 85 01 00 00 00')])
+  })
+
+  it('has no sources of any data type', () => {
+    const { bridge, sent } = setup(STANDBY)
+    bridge.handle(from('00 00 ef 01 ff ff ff ff ff ff 05 01 3b 07 03 04 04 f0 85 05 08 07 04'))
+    bridge.handle(from('00 00 ef 01 ff ff ff ff ff ff 05 01 3b 07 03 04 04 f0 85 05 08 07 01'))
+    expect(sent.map((m) => m.data)).toEqual([hex('3b 9f f0 85 08 00 00 04 ff'), hex('3b 9f f0 85 08 00 00 01 ff')])
+  })
+
+  it('acknowledges a source selection as the converter does', () => {
+    const { bridge, sent } = setup(STANDBY)
+    const select =
+      '3b 9f f0 85 05 00 00 51 6b 04 03 00 1e 00 ff fe 4e 00 6f 00 74 00 20 00 41 00 76 00 61 00 69 00 6c 00 61 00 62 00 6c 00 65 00 01 01 09 04 38 f2 fd 7c 00 82 33 c0'
+    bridge.handle({ pgn: PGN.seatalk, src: 0, dst: 204, prio: 7, data: Uint8Array.from(hex(select)) })
+    bridge.handle({ pgn: PGN.seatalk, src: 0, dst: 255, prio: 7, data: Uint8Array.from(hex('3b 9f f0 85 07 00 00 01 01 01 51 6b 04')) })
+    expect(sent).toEqual([{ pgn: PGN.seatalk, dst: 0, prio: 7, data: hex('3b 9f f0 85 06 00 00 51 6b 04 00 00') }])
+  })
+
   it('answers f0 7d as the EV-1 does', () => {
     const { bridge, sent } = setup(STANDBY)
     bridge.handle(from('00 00 ef 01 ff ff ff ff ff ff 05 01 3b 07 03 04 04 f0 05 7d 06 08 10'))

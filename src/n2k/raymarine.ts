@@ -215,13 +215,35 @@ export function isRaymarine(gf: GroupFunction): boolean {
 // refuses manual data source selection for the whole network. The answer is
 // the EV-1's, as recorded; what its fields mean is not known.
 export const SOURCE_QUERY = [0xf0, 0x7c] as const
-// MDS (multiple data source) compliance query, 126720 f0 85. Our Axiom asks
-// it of every Raymarine device and lists the ones that do not answer as
-// not MDS-compliant. The answer is the E22158 SeaTalk-STNG converter's, as
-// recorded on this boat; what its fields mean is not known.
+// MDS (multiple data source), 126720 f0 85, as our Axiom runs it with the
+// E22158 SeaTalk-STNG converter (recorded on this boat). The Axiom asks
+// every Raymarine device with group function Requests, one sub-command
+// each; a device that leaves 00 unanswered is listed as not MDS-compliant,
+// one that leaves 01 unanswered fails a manual source selection. We answer
+// as the converter does; what the fields mean is not known. Sub-commands we
+// have no recording of get the 00 answer, which the Axiom takes.
 export const MDS_QUERY = [0xf0, 0x85] as const
-export function mdsQueryReply(dst: number): OutMessage {
-  return { pgn: PGN.seatalk, dst, prio: 7, data: [...RAYMARINE, ...MDS_QUERY, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01] }
+const MDS_ANSWERS: Record<number, number[]> = {
+  0x00: [0x00, 0x00, 0x00, 0x02, 0x00, 0x01],
+  // the converter answers 01 00 00 03 02 03 04: three data types it
+  // offers (04 is wind); we offer none, or the Axiom lists us as a source
+  0x01: [0x01, 0x00, 0x00, 0x00]
+}
+// 08 07 <type>: the sources this device has of a data type; with none the
+// converter answers 08 00 00 <type> ff.
+export function mdsQueryReply(dst: number, request: number[]): OutMessage {
+  const sub = request[0] === 0x05 ? request[1] : undefined
+  const body =
+    sub === 0x08 && request.length >= 4 ? [0x08, 0x00, 0x00, request[3], 0xff] : (MDS_ANSWERS[sub ?? 0] ?? MDS_ANSWERS[0x00])
+  return { pgn: PGN.seatalk, dst, prio: 7, data: [...RAYMARINE, ...MDS_QUERY, ...body] }
+}
+// The source the user picked, sent to each device as 126720
+// `f0 85 05 00 00 <transaction, 3 bytes> ...`; the converter acknowledges
+// with `f0 85 06 00 00 <transaction> 00 00`. A device that does not answer
+// makes the Axiom report that it could not be configured.
+export function mdsSelectReply(data: Uint8Array, dst: number): OutMessage | undefined {
+  if (data.length < 10 || data[0] !== RAYMARINE[0] || data[2] !== MDS_QUERY[0] || data[3] !== MDS_QUERY[1] || data[4] !== 0x05) return undefined
+  return { pgn: PGN.seatalk, dst, prio: 7, data: [...RAYMARINE, ...MDS_QUERY, 0x06, 0x00, 0x00, data[7], data[8], data[9], 0x00, 0x00] }
 }
 // Data source query, 126720 f0 7d <a> <b>: the EV-1 answers with the two
 // bytes and 00 01 00 00, as recorded.

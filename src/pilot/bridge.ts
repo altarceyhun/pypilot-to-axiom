@@ -23,6 +23,7 @@ import {
   sourceQueryReply,
   MDS_QUERY,
   mdsQueryReply,
+  mdsSelectReply,
   SOURCE_DETAIL,
   sourceDetailReply,
   lockedHeadingMessage,
@@ -428,6 +429,11 @@ export class Bridge {
   // Entry point for every reassembled message from the bus.
   handle(msg: N2kMessage): void {
     if (msg.pgn === PGN.silenceAlarm) return this.silenced(msg)
+    if (msg.pgn === PGN.seatalk) {
+      const reply = msg.dst === this.bus.address() ? mdsSelectReply(msg.data, msg.src) : undefined
+      if (reply) this.send(reply)
+      return
+    }
     // SeaTalk1 heads (ST6002 …) behind a SeaTalk-STNG converter are
     // pypilot-to-st6002's; the Axiom sends group functions.
     if (msg.pgn !== PGN.groupFunction) return
@@ -474,8 +480,10 @@ export class Bridge {
         return
       }
       // f0 85 comes as field 4 = f0 followed by 85 where field 5 would be
-      if (prop === MDS_QUERY[0] && gf.params.has(MDS_QUERY[1])) {
-        this.send(mdsQueryReply(src))
+      // the sub-command follows as field 5 (05 <sub> …)
+      const mds = gf.params.get(MDS_QUERY[1])
+      if (prop === MDS_QUERY[0] && mds) {
+        this.send(mdsQueryReply(src, mds))
         return
       }
       // f0 7d: field 5 is 7d 06 <a> <b>
