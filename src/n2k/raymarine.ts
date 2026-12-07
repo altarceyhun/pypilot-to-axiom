@@ -16,6 +16,7 @@ export const PGN = {
   lockedHeading: 65360,
   windDatum: 65345,
   alarm: 65288,
+  silenceAlarm: 65361,
   headingTrackControl: 127237
 } as const
 
@@ -26,13 +27,16 @@ export const PilotMode = {
   wind: 0x0100,
   track: 0x0180,
   trackEngaged: 0x0181,
+  // the Axiom asks for it when its pilot set-up page opens (EV-1, 5 Dec 2026)
+  setup: 0x0060,
   unchanged: 0xffff
 } as const
 
 // Sub-modes of a 65379 command with the mode unchanged: the Axiom's Tack to
 // port sends 3 (recorded at anchor on 27 Nov 2026), Tack to starboard is
-// taken to be 4.
-export const SubMode = { tackPort: 3, tackStarboard: 4 } as const
+// taken to be 4. The EV-1 reports Track with sub-mode 0x11 while it waits
+// for a waypoint advance to be confirmed (5 Dec 2026).
+export const SubMode = { tackPort: 3, tackStarboard: 4, waypointConfirm: 0x11 } as const
 
 const ANGLE_NA = 0xffff
 
@@ -98,41 +102,42 @@ export function seatalkModeDatagram(engaged: boolean): OutMessage {
   }
 }
 
-// Answers to "Pilot Configuration" requests (126720, proprietary id 0x6c),
-// as the EV-1 answered its control head in the recording.
-const PILOT_CONFIGURATION: Record<number, number[]> = {
-  // Max Compass Deviation
-  0x1a: [0x1a, 0x50, 0xde, 0x01, 0xde, 0x01, 0xde, 0x01, 0xff, 0x7f],
-  // Compass Linearisation Progress
-  0x23: [0x23, 0x50, 0x64, 0x64, 0x64, 0x00]
+// ---- Alarms (PGN 65288, 65361) ----
+
+// canboat SEATALK_ALARM_STATUS
+export const AlarmStatus = { clear: 0, active: 1, silenced: 2 } as const
+
+// canboat SEATALK_ALARM_GROUP
+export const AlarmGroup = { instrument: 0, autopilot: 1 } as const
+
+// canboat SEATALK_ALARM_ID; 29 and 30 seen from an EV-1 (5 Dec 2026)
+export const AlarmId = {
+  pilotOffCourse: 20,
+  pilotWaypointAdvance: 29,
+  pilotDriveStopped: 30
+} as const
+
+// An alarm as the EV-1 sends it, once a second while it lasts:
+// 3b 9f | SID ff | status | id | group | priority 00 00.
+export function alarmMessage(id: number, status: number, group: number = AlarmGroup.autopilot): OutMessage {
+  return { pgn: PGN.alarm, dst: 255, prio: 7, data: [...RAYMARINE, 0xff, status & 0xff, id & 0xff, group & 0xff, 0x00, 0x00] }
 }
 
-// SEATALK_PILOT_HULL_TYPE
+// The Axiom silences an alarm with 65361: 3b 9f | id | group | ff ff ff ff.
+export function decodeSilenceAlarm(data: Uint8Array): { id: number; group: number } | undefined {
+  if (data.length < 4 || data[0] !== RAYMARINE[0] || (data[1] & 0x07) !== (RAYMARINE[1] & 0x07)) return undefined
+  return { id: data[2], group: data[3] }
+}
+
+// SEATALK_PILOT_HULL_TYPE, as the EV-1 lists the choices (5 Dec 2026)
 export const HullType = {
   sail: 0,
   sailSlowTurn: 1,
   sailCatamaran: 2,
   powerSlowTurn: 3,
-  powerFastTurn: 4,
+  powerFastTurn: 5,
   power: 8
 } as const
-
-export const HULL_TYPE_COMMAND = 0x16
-
-// Hull type (canboat seatalk1PilotHullType): command, an unknown byte that is
-// 0x50 in every Pilot Configuration message, the hull type, and 8 unknown
-// bytes. The p70s asks for it when it builds its mode menu; only a sailing
-// hull gets Wind. The trailing bytes follow the set command the Axiom sends
-// (…16 50 <type> 52 ff), the rest is not available.
-function hullTypeBody(hullType: number): number[] {
-  return [HULL_TYPE_COMMAND, 0x50, hullType & 0xff, 0x52, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
-}
-
-export function pilotConfigurationReply(command: number, dst: number, hullType: number = HullType.sail): OutMessage | undefined {
-  const body = command === HULL_TYPE_COMMAND ? hullTypeBody(hullType) : PILOT_CONFIGURATION[command]
-  if (!body) return undefined
-  return { pgn: PGN.seatalk, dst, prio: 7, data: [...RAYMARINE, 0x6c, ...body] }
-}
 
 // ---- Group function (PGN 126208) ----
 

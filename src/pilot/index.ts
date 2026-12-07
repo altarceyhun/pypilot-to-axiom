@@ -24,6 +24,10 @@ export function navigation(app: any): Navigation {
       const p = app.getSelfPath('navigation.courseGreatCircle.nextPoint.position')
       if (p === undefined) return undefined
       return p?.value != null
+    },
+    nextPoint: () => {
+      const p = app.getSelfPath('navigation.courseGreatCircle.nextPoint.position')?.value
+      return p && typeof p.latitude === 'number' && typeof p.longitude === 'number' ? `${p.latitude.toFixed(6)},${p.longitude.toFixed(6)}` : undefined
     }
   }
 }
@@ -44,6 +48,9 @@ export function pilotModule(ctx: Context): Module {
     sendSeatalkModeDatagram: c.sendSeatalkModeDatagram,
     hullType: HullType[c.hullType],
     routeLost: c.routeLost,
+    waypointAdvance: c.waypointAdvance,
+    offCourse: c.offCourseAlarm > 0 ? { limit: c.offCourseAlarm * (Math.PI / 180), delay: c.offCourseDelay * 1000 } : undefined,
+    driveStoppedAlarm: c.driveStoppedAlarm,
     rudderLimit: c.headingTrackControl ? () => pilot.rudderRange() ?? DEFAULT_RUDDER_LIMIT : undefined,
     log,
     error

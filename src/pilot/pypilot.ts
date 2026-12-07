@@ -22,7 +22,11 @@ export const WATCH: Record<string, true | number> = {
   'ap.heading': 0.5,
   'ap.heading_command': true,
   'ap.tack.state': true,
-  'rudder.range': true
+  'rudder.range': true,
+  // drive faults, for Pilot Drive Stopped
+  'servo.flags': true,
+  // for the Axiom's pilot set-up page
+  'ap.tack.angle': true
 }
 
 // One connection to pypilot, opened again whenever it drops.
@@ -129,6 +133,18 @@ export interface PypilotOptions {
 // back in standby.
 export const ENGAGE_TOLERANCE = 25 * DEG
 
+// servo.flags that stop the drive. Rudder and pin limits are left out: the
+// rudder reaches them in a hard turn.
+const DRIVE_FAULTS = ['OVERTEMP_FAULT', 'OVERCURRENT_FAULT', 'BADVOLTAGE_FAULT', 'PORT_OVERCURRENT_FAULT', 'STARBOARD_OVERCURRENT_FAULT', 'DRIVER_TIMEOUT']
+
+export function driveFault(flags: unknown): string {
+  if (typeof flags !== 'string') return ''
+  return flags
+    .split(/\s+/)
+    .filter((f) => DRIVE_FAULTS.includes(f))
+    .join(' ')
+}
+
 const angleDiff = (a: number, b: number): number => {
   const twoPi = 2 * Math.PI
   let d = (((a - b) % twoPi) + twoPi) % twoPi
@@ -170,6 +186,15 @@ export class PypilotPilot implements Pilot {
     return Array.isArray(m) ? m.filter((x): x is string => typeof x === 'string') : []
   }
 
+  // A pypilot setting for the Axiom's set-up page, in pypilot's units.
+  setting(name: string): number | undefined {
+    return this.num(name)
+  }
+
+  set(name: string, value: number): void {
+    this.conn.set(name, value)
+  }
+
   // pypilot's rudder.range: how far the rudder goes each way, radians
   rudderRange(): number | undefined {
     const r = this.num('rudder.range')
@@ -184,17 +209,25 @@ export class PypilotPilot implements Pilot {
     }
     if (this.offline) this.log('pypilot on line')
     this.offline = false
-    if (!this.enabled) return { state: 'standby', engaged: false, target: null }
+    const fault = driveFault(this.v('servo.flags'))
+    if (!this.enabled) return { state: 'standby', engaged: false, target: null, driveFault: fault }
     const mode = this.mode
     const family = familyOf(mode) ?? 'auto'
     const command = this.num('ap.heading_command')
+    const heading = this.num('ap.heading')
+    const tack = this.v('ap.tack.state')
     return {
-      state: family,
+      // gps holds the course over ground: Raymarine's No Drift
+      state: mode === 'gps' ? 'noDrift' : family,
       engaged: true,
       // a mode just engaged shows its target once it has settled
       target: (this.settling !== undefined && this.settling === mode) || command === undefined ? null : command * DEG,
       targetReference: mode === 'compass' ? 'magnetic' : 'true',
       mode,
+      // pypilot's heading in the mode's own reference, as the target
+      heading: heading === undefined ? undefined : heading * DEG,
+      tacking: typeof tack === 'string' && tack !== 'none',
+      driveFault: fault,
       ...(family === 'wind' ? { windReference: isTrueWind(mode) ? 'true' : 'apparent' } : {})
     }
   }

@@ -12,9 +12,9 @@ function choice<const T extends readonly string[]>(values: T, opts: Record<strin
 
 // Shown above the settings in the Admin UI.
 export const BEST_PRACTICE = [
-  'This plugin lets a Raymarine Axiom plotter (or a p70s pilot head) control pypilot. It talks to pypilot directly.',
+  'This plugin lets a Raymarine Axiom plotter control pypilot. It talks to pypilot directly.',
   'Using it together with pypilot-to-st6002 (for an ST6002 pilot head):',
-  '1. Both plugins can run at the same time. This one is for the Axiom / p70s, pypilot-to-st6002 is for the ST6002.',
+  '1. Both plugins can run at the same time. This one is for the Axiom, pypilot-to-st6002 is for the ST6002.',
   '2. Each plugin needs its own NMEA 2000 address and unique number. Keep the defaults: 204 / 1851204 here, 205 / 1851205 in pypilot-to-st6002. Never give both the same value.',
   '3. Enter the same pypilot address (IP and port) in both plugins.',
   '4. Choose the same "Auto key" and "Wind key" modes in both plugins, so every head does the same thing.',
@@ -60,6 +60,39 @@ const routeLost = choice(['heading', 'off'] as const, {
   description:
     'heading: pypilot goes back to the Auto key mode and holds the heading the boat has now (recommended). off: do nothing; pypilot then keeps the last bearing.',
   default: 'heading'
+})
+
+const waypointAdvance = choice(['confirm', 'auto', 'hold'] as const, {
+  title: 'When the Go-To moves on to the next waypoint',
+  description:
+    'confirm: pypilot holds the heading it has, the Axiom shows "Pilot Way Point Advance", and the pilot turns to the new waypoint once you accept it there (recommended, as a Raymarine pilot does). auto: pypilot turns to the new waypoint at once. hold: pypilot holds the heading it has and leaves the route; press Track again to go on.',
+  default: 'confirm'
+})
+
+// Alarms
+
+const offCourseAlarm = Type.Number({
+  title: 'Off-course alarm: degrees',
+  description:
+    'In Steer to heading, No Drift and Track: the Axiom shows "Pilot Off Course" when the boat stays more than this many degrees off the pilot\'s target. Not in wind mode, nor for 30 seconds after a new target, a mode change or a tack. 0: no alarm.',
+  default: 20,
+  minimum: 0,
+  maximum: 90
+})
+
+const offCourseDelay = Type.Number({
+  title: 'Off-course alarm: after (seconds)',
+  description: 'How long the boat must stay off course before the alarm, so waves do not set it off.',
+  default: 10,
+  minimum: 1,
+  maximum: 120
+})
+
+const driveStoppedAlarm = Type.Boolean({
+  title: 'Drive fault alarm',
+  description:
+    'The Axiom shows "Pilot Drive Stopped" while pypilot reports a drive fault (overcurrent, overtemperature, bad voltage, driver timeout).',
+  default: true
 })
 
 // NMEA 2000
@@ -166,6 +199,10 @@ export const FlatSchema = Type.Object({
   headingMode,
   windMode,
   routeLost,
+  waypointAdvance,
+  offCourseAlarm,
+  offCourseDelay,
+  driveStoppedAlarm,
   canInterface,
   preferredAddress,
   uniqueNumber,
@@ -185,23 +222,23 @@ export type Config = Static<typeof FlatSchema>
 
 export const GROUPS = {
   pypilot: ['pypilotHost', 'pypilotPort'],
-  keys: ['headingMode', 'windMode', 'routeLost'],
+  keys: ['headingMode', 'windMode', 'routeLost', 'waypointAdvance'],
+  alarms: ['offCourseAlarm', 'offCourseDelay', 'driveStoppedAlarm'],
   nmea2000: ['canInterface', 'preferredAddress', 'uniqueNumber', 'deviceName', 'hullType', 'sendSeatalkModeDatagram'],
-  extras: ['attitude', 'attitudeInterval', 'headingTrackControl'],
-  rudder: ['rudder', 'rudderInstance', 'rudderInterval', 'rudderInvert', 'rudderSource']
+  extras: ['attitude', 'attitudeInterval', 'headingTrackControl', 'rudder', 'rudderInstance', 'rudderInterval', 'rudderInvert', 'rudderSource']
 } as const
 
 // What the Admin UI shows: the settings in groups.
 export const ConfigSchema = Type.Object(
   {
     pypilot: Type.Object({ pypilotHost, pypilotPort }, { title: 'pypilot' }),
-    keys: Type.Object({ headingMode, windMode, routeLost }, { title: 'Pilot keys: what pypilot does' }),
-    nmea2000: Type.Object(
-      { canInterface, preferredAddress, uniqueNumber, deviceName, hullType, sendSeatalkModeDatagram },
-      { title: 'NMEA 2000' }
-    ),
-    extras: Type.Object({ attitude, attitudeInterval, headingTrackControl }, { title: 'Extra data for the Axiom' }),
-    rudder: Type.Object({ rudder, rudderInstance, rudderInterval, rudderInvert, rudderSource }, { title: 'Rudder angle' })
+    keys: Type.Object({ headingMode, windMode, routeLost, waypointAdvance }, { title: 'Pilot keys: what pypilot does' }),
+    alarms: Type.Object({ offCourseAlarm, offCourseDelay, driveStoppedAlarm }, { title: 'Pilot alarms on the Axiom' }),
+    nmea2000: Type.Object({ canInterface, preferredAddress, uniqueNumber, deviceName, hullType, sendSeatalkModeDatagram }, { title: 'NMEA 2000' }),
+    extras: Type.Object(
+      { attitude, attitudeInterval, headingTrackControl, rudder, rudderInstance, rudderInterval, rudderInvert, rudderSource },
+      { title: 'Extra data for the Axiom' }
+    )
   },
   { description: BEST_PRACTICE }
 )
@@ -212,6 +249,10 @@ export const defaults: Config = {
   headingMode: 'compass',
   windMode: 'apparent',
   routeLost: 'heading',
+  waypointAdvance: 'confirm',
+  offCourseAlarm: 20,
+  offCourseDelay: 10,
+  driveStoppedAlarm: true,
   canInterface: 'can0',
   preferredAddress: 204,
   uniqueNumber: 1851204,

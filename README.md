@@ -27,6 +27,7 @@ No other autopilot plugin is needed in between.
 | Steer to heading | engaged in the *Auto key* mode (compass by default), holding the heading the boat has now |
 | Steer to wind | engaged in the *Wind key* mode (wind or true wind), holding the wind angle the boat has now |
 | Steer to nav | engaged in nav mode, following the Go-To |
+| Track without a Go-To (No Drift) | engaged in gps mode, holding the course over ground the boat has now |
 | ±1 / ±10 | the target changes by that much; in wind mode the wind angle changes |
 | Tack to port / starboard | pypilot tacks. It waits `ap.tack.delay` first and picks the side by the wind itself |
 
@@ -58,10 +59,79 @@ nav mode and Steer to nav works. Restart XTE and Advance waypoint on the
 Axiom only change the destination; pypilot follows them within a couple of
 seconds.
 
+When the Go-To moves on to the next waypoint (by itself on arrival, or with
+Advance waypoint), the setting *When the Go-To moves on to the next
+waypoint* decides what happens:
+
+- `confirm` (default): pypilot holds the heading it has. The Axiom shows
+  Track waiting and the alarm "Pilot Way Point Advance", as with a Raymarine
+  pilot. Accept it on the Axiom (silence the alarm, or press Track) and
+  pypilot turns to the new waypoint. Press Auto instead and it stays on the
+  heading.
+  Advance waypoint pressed on the Axiom confirms itself: the Axiom sends
+  Track again two seconds later, as it does with an EV-1, so the alarm
+  shows only for a moment. It waits for you when the plotter moves on by
+  itself, on arrival.
+- `auto`: pypilot turns to the new waypoint at once.
+- `hold`: pypilot holds the heading it has and leaves the route, with the
+  alarm. Press Track to go on.
+
+The Axiom's Settings > Autopilot tab (automatically turn to next waypoint,
+its warning time, pilot responsiveness) is not carried out. The Axiom shows
+*Automatically turn to next waypoint* only with a power hull type, and the
+Wind mode only with a sailing one (seen 6 Dec 2026).
+
 When you stop the Go-To while pypilot follows it, pypilot would keep the
 last bearing. So the plugin watches for this: after two seconds without a
 destination, it puts pypilot back in the *Auto key* mode, holding the
 heading the boat has now.
+
+### No Drift
+
+Raymarine's No Drift holds the course over ground, so the boat does not
+drift sideways with the current; pypilot's gps mode does the same. Track
+pressed on the Axiom without a Go-To engages pypilot in gps mode, and while
+pypilot is in gps mode (whichever way it got there, the *Auto key* set to
+`gps` too) the Axiom is told mode 385, which the EV-1 reports for No Drift
+and Track alike. Which word the Axiom sends from its own No Drift choice
+has not been recorded yet; the plugin logs any pilot mode it does not know.
+
+### Pilot alarms
+
+The plugin raises alarms on the Axiom the way an EV-1 does (PGN 65288, once
+a second while they last), and the Axiom silences them (65361):
+
+| Alarm | When |
+|---|---|
+| Pilot Off Course | in Steer to heading, No Drift or Track, the boat stays more than *Off-course alarm: degrees* (20°) off pypilot's target for *after (seconds)* (10). Not in wind mode, and not for 30 seconds after a new target, a mode change or a tack. It goes off again under 15° |
+| Pilot Way Point Advance | see Go-To above |
+| Pilot Drive Stopped | pypilot reports a drive fault (`servo.flags`: overcurrent, overtemperature, bad voltage, driver timeout) while engaged; it stays until the fault is gone. Rudder and pin limits do not count |
+
+### The Axiom's pilot set-up page
+
+When you open the pilot set-up on the Axiom, it asks the course computer
+which settings there are, and their values and limits. The plugin offers
+only the rudder limit, pypilot's `rudder.range` (10…100°). The other
+settings it once offered (hull type, calibration lock, auto turn angle,
+compass offset) did nothing useful there and were taken off (6 Dec 2026).
+
+- The set-up page opens only while pypilot is in standby. Open with the
+  pilot engaged, the plugin refuses it and keeps steering.
+- The Axiom steps the rudder limit by 1° but keeps an angle within limits
+  of its own (on pypilot's compass offset of 160°, +1 came as 10°), so
+  the plugin takes it only as a step of up to 2° from the value shown.
+- The hull type the Axiom is told is the plugin's *Boat type*; it decides
+  whether the Axiom offers the Wind mode. It cannot be changed from the
+  Axiom.
+- Every other setting the Axiom asks for is answered with an EV-1's
+  recorded values, so the page loads, and cannot be changed.
+- The Axiom draws each setting's name itself from its number; the plugin
+  cannot send names. Offered every setting an EV-1 answered (6 Dec 2026),
+  the Axiom showed them as one list in its own order, with these names: 16 hull type, 17 drive type, 15 compass offset,
+  08 cruise speed, 12 calibration lock, 03 rudder damping, 11 auto turn
+  angle, 04 rudder offset, 02 rudder limit, 1b hard over time; on Settings
+  > Autopilot, 1a max deviation, 26 automatically turn to next waypoint,
+  27 auto turn warning time.
 
 ### What else the plugin sends
 
@@ -93,7 +163,9 @@ before it reaches Signal K.
 | Steer to nav with a Go-To | yes; Restart XTE and Advance waypoint follow, Stop Go-To holds the current heading |
 | Tack to port / starboard | yes, in wind mode; pypilot chooses the side by the wind |
 | Rudder angle, heel and pitch on the Axiom | yes. The Axiom's rudder bar has a fixed scale: at full rudder it stops about halfway |
-| No Drift, pilot alarms, the Axiom's pilot set-up page | not done. The set-up page keeps loading, because the Axiom waits for answers to pilot settings the plugin does not know |
+| The Axiom's pilot set-up page | yes, in standby: the rudder limit. Tried on an Axiom (5 and 6 Dec 2026) |
+| No Drift | Track without a Go-To engages pypilot gps, but the Axiom (LightHouse 4, sailing hull) offers Track only with a Go-To and has no No Drift choice, so it cannot be reached from there |
+| Pilot alarms | off course (shown and silenced on an Axiom, 5 Dec 2026), waypoint advance (manual Advance confirms itself; arrival not yet tried), drive fault (not yet tried) |
 | Routes | the Axiom puts no whole route on NMEA 2000, only the active leg, so routes are not synced |
 
 ## Requirements
@@ -127,6 +199,15 @@ A short best-practice text is shown above the settings in the Admin UI.
 | Auto key: pypilot mode | compass | `compass`, `gps` (course over ground) or `keep` (stay in whichever pypilot is in) |
 | Wind key: pypilot mode | apparent | `apparent` (pypilot wind), `true` (pypilot true wind) or `keep` |
 | When a Go-To is stopped | heading | `heading`: hold the current heading; `off`: leave it to pypilot |
+| When the Go-To moves on to the next waypoint | confirm | `confirm`, `auto` or `hold`, see Go-To above |
+
+**Pilot alarms on the Axiom**
+
+| Setting | Default | |
+|---|---|---|
+| Off-course alarm: degrees | 20 | 0: no off-course alarm |
+| Off-course alarm: after (seconds) | 10 | |
+| Drive fault alarm | on | Pilot Drive Stopped |
 
 **NMEA 2000**
 
@@ -136,7 +217,7 @@ A short best-practice text is shown above the settings in the Admin UI.
 | NMEA 2000 address | 204 | |
 | Unique number | 1851204 | the Axiom remembers its pilot by it: do not change it once set |
 | Pilot name on the Axiom | empty: `pypilot` | |
-| Boat type | sail | the Axiom offers Steer to wind only for a sailing boat |
+| Boat type | sail | the Axiom offers Steer to wind only for a sailing boat. |
 | Tell SeaTalk1 instruments whether the pilot is engaged | on | |
 
 **Extra data for the Axiom**
@@ -146,11 +227,6 @@ A short best-practice text is shown above the settings in the Admin UI.
 | Send heel and pitch | on | |
 | Heel and pitch: send at most every (ms) | 200 | |
 | Send the steering status | on | |
-
-**Rudder angle**
-
-| Setting | Default | |
-|---|---|---|
 | Send the rudder angle | off | |
 | Rudder number | 0 | |
 | Rudder angle: send at most every (ms) | 200 | |

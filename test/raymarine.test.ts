@@ -10,12 +10,12 @@ import {
   encodeAngle,
   isRaymarine,
   lockedHeadingMessage,
-  pilotConfigurationReply,
   pilotHeadingMessage,
   pilotModeMessage,
   seatalkModeDatagram,
   u16
 } from '../src/n2k/raymarine.js'
+import { PilotSetup } from '../src/pilot/setup.js'
 import { EV1, P70S_SYSTEM_REQUEST } from './fixtures.js'
 
 function msg(line: string): N2kMessage {
@@ -47,9 +47,10 @@ describe('messages the EV-1 sends, byte for byte', () => {
   })
 
   it('pilot configuration replies', () => {
-    expect(pilotConfigurationReply(0x1a, 0)?.data).toEqual(bytes(EV1.replyMaxDeviation))
-    expect(pilotConfigurationReply(0x23, 0)?.data).toEqual(bytes(EV1.replyLinearisation))
-    expect(pilotConfigurationReply(0x99, 0)).toBeUndefined()
+    const setup = new PilotSetup({ hullType: () => 0, setting: () => undefined, set: () => {} })
+    expect(setup.parameter(0x1a, 0)?.data).toEqual(bytes(EV1.replyMaxDeviation))
+    expect(setup.parameter(0x23, 0)?.data).toEqual(bytes(EV1.replyLinearisation))
+    expect(setup.parameter(0x99, 0)).toBeUndefined()
   })
 
   it('acknowledgements for four and three parameters', () => {

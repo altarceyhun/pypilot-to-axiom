@@ -1,7 +1,7 @@
 {
   "name": "pypilot-to-axiom",
   "version": "0.1.0",
-  "description": "Experimental: a Raymarine Axiom or p70s controls pypilot directly and sees the rudder angle",
+  "description": "Experimental: a Raymarine Axiom controls pypilot directly and sees the rudder angle",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -23,7 +23,6 @@
     "pypilot",
     "raymarine",
     "axiom",
-    "p70s",
     "seatalkng",
     "nmea2000"
   ],

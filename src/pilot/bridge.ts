@@ -9,6 +9,7 @@ import {
   PilotMode,
   SubMode,
   FunctionCode,
+  HullType,
   PgnErrorCode,
   acknowledgeMessage,
   decodeAngle,
@@ -19,13 +20,17 @@ import {
   SteeringMode,
   isRaymarine,
   lockedHeadingMessage,
-  pilotConfigurationReply,
   pilotHeadingMessage,
   pilotModeMessage,
   seatalkModeDatagram,
+  decodeSilenceAlarm,
+  AlarmGroup,
+  AlarmId,
   u16,
   type GroupFunction
 } from '../n2k/raymarine.js'
+import { PilotSetup, SETUP_CATALOG, SETUP_PARAMETER, settingName } from './setup.js'
+import { Alarms, OffCourse, type OffCourseOptions } from './alarms.js'
 
 export interface Bus {
   send(msg: OutMessage): void
@@ -47,6 +52,13 @@ export interface PilotStatus {
   // the provider's own mode name when it reports modes (pypilot: compass,
   // gps, nav, wind, true wind)
   mode?: string | null
+  // where the boat points, in the target's reference (for the off-course
+  // alarm)
+  heading?: number
+  // a tack is going on
+  tacking?: boolean
+  // a drive fault the pilot reports (pypilot servo.flags), else empty
+  driveFault?: string
 }
 
 export interface Pilot {
@@ -60,6 +72,10 @@ export interface Pilot {
   routeLost?(): Promise<void>
   // Engage in one of the provider's own modes (pypilot gps or compass).
   setMode?(mode: string): Promise<void>
+  // The provider's own settings, for the Axiom's pilot set-up page: read
+  // (undefined while unknown) and write (throws when not connected).
+  setting?(name: string): number | undefined
+  set?(name: string, value: number): void
 }
 
 // Live boat data, read from the Signal K data model.
@@ -74,6 +90,8 @@ export interface Navigation {
   hasDestination?(): boolean | undefined
   // steering.rudderAngle, radians, + to starboard
   rudderAngle?(): number | undefined
+  // the waypoint steered to, as a string to compare; undefined when none
+  nextPoint?(): string | undefined
 }
 
 export interface BridgeOptions {
@@ -88,9 +106,21 @@ export interface BridgeOptions {
   // a pilot on the route that loses its destination: hold the current
   // heading (default), or leave it to the pilot
   routeLost?: 'heading' | 'off'
+  // on the route, when the plotter moves on to the next waypoint: follow at
+  // once (auto), hold the heading until the Axiom confirms (confirm), or
+  // hold the heading and leave the route (hold)
+  waypointAdvance?: 'auto' | 'confirm' | 'hold'
+  // off-course alarm; undefined: none
+  offCourse?: OffCourseOptions
+  // Pilot Drive Stopped on a drive fault
+  driveStoppedAlarm?: boolean
   log: (msg: string) => void
   error: (msg: string) => void
 }
+
+// The set-up page closes by itself after this long (ms), should the Axiom
+// never say so.
+const SETUP_TIMEOUT = 10 * 60 * 1000
 
 const HEADING_STATES = new Set(['auto', 'noDrift', 'route'])
 
@@ -110,9 +140,10 @@ export function modeFor(status: PilotStatus | undefined): number {
     case 'wind':
       return PilotMode.wind
     case 'route':
+    // No Drift: the EV-1 reports 385 (canboat: "No Drift, COG referenced")
+    case 'noDrift':
       return PilotMode.trackEngaged
     case 'auto':
-    case 'noDrift':
       return PilotMode.auto
     default:
       return status.engaged ? PilotMode.auto : PilotMode.standby
@@ -138,13 +169,39 @@ export class Bridge {
   // the pilot was seen engaged on the route, with a destination
   private onRoute = false
   private routeMissing = 0
+  private readonly hullType: number
+  private readonly setup: PilotSetup
+  // the Axiom's pilot set-up page is open until then (ms)
+  private setupUntil = 0
+  private readonly alarms = new Alarms()
+  private readonly offCourse: OffCourse | undefined
+  // a waypoint advance waits for the Axiom to confirm it
+  private waypointPending = false
+  private lastPoint: string | undefined
 
   constructor(
     private readonly bus: Bus,
     private readonly pilot: Pilot,
     private readonly nav: Navigation,
     private readonly opts: BridgeOptions
-  ) {}
+  ) {
+    this.hullType = opts.hullType ?? HullType.sail
+    this.offCourse = opts.offCourse ? new OffCourse(opts.offCourse) : undefined
+    this.setup = new PilotSetup({
+      hullType: () => this.hullType,
+      setting: (name) => this.pilot.setting?.(name),
+      set: (name, value) => {
+        if (!this.pilot.set) throw new Error('the pilot has no settings')
+        this.pilot.set(name, value)
+      }
+    })
+  }
+
+  // The set-up page counts as open while the Axiom keeps it so, and only
+  // with the pilot in standby.
+  private inSetup(now = Date.now()): boolean {
+    return now < this.setupUntil && !this.status?.engaged
+  }
 
   start(): void {
     this.timers.push(setInterval(() => void this.poll(), 1000))
@@ -176,6 +233,73 @@ export class Bridge {
       this.polling = false
     }
     this.watchRoute()
+    this.watchWaypoint()
+    this.watchAlarms()
+  }
+
+  // The plotter moved on to the next waypoint (Signal K's next point
+  // changed) under a pilot on the route. With "confirm" the pilot holds the
+  // current heading, the Axiom is told Track waiting for confirmation and
+  // shows Pilot Way Point Advance; it confirms by silencing that or with
+  // Track again. With "hold" it holds the heading, with the alarm, and stays
+  // so.
+  private watchWaypoint(): void {
+    if (this.pending > 0) return
+    const point = this.nav.nextPoint?.()
+    const last = this.lastPoint
+    this.lastPoint = point
+    const s = this.status
+    if (!s?.engaged) this.endWaypoint()
+    const how = this.opts.waypointAdvance ?? 'auto'
+    if (how === 'auto' || !this.pilot.routeLost || this.waypointPending) return
+    if (!s?.engaged || s.state !== 'route') return
+    if (last === undefined || point === undefined || last === point) return
+    this.onRoute = false
+    this.waypointPending = how === 'confirm'
+    this.raise(AlarmId.pilotWaypointAdvance)
+    this.run(`waypoint advance: holding the current heading${how === 'confirm' ? ' until the Axiom confirms' : ''}`, () => this.pilot.routeLost!())
+    if (this.waypointPending) this.send(pilotModeMessage(PilotMode.track, SubMode.waypointConfirm))
+  }
+
+  private endWaypoint(): void {
+    this.waypointPending = false
+    this.alarms.clear(AlarmId.pilotWaypointAdvance)
+  }
+
+  private raise(id: number): void {
+    const m = this.alarms.raise(id)
+    if (!m) return
+    this.opts.log(`alarm ${id} on`)
+    this.send(m)
+  }
+
+  private watchAlarms(now = Date.now()): void {
+    const s = this.status
+    if (this.offCourse) {
+      const on = this.offCourse.update(
+        {
+          steering: !!s?.engaged && HEADING_STATES.has(s.state ?? '') && !this.waypointPending,
+          target: s?.target ?? undefined,
+          heading: s?.heading,
+          mode: s?.engaged ? `${s.state}/${s.mode ?? ''}` : '',
+          tacking: s?.tacking
+        },
+        now
+      )
+      if (on) this.raise(AlarmId.pilotOffCourse)
+      else this.alarms.clear(AlarmId.pilotOffCourse)
+    }
+    if (this.opts.driveStoppedAlarm) {
+      // a fault while steering; cleared once pypilot no longer reports it
+      if (s?.driveFault) {
+        if (s.engaged || this.alarms.isOn(AlarmId.pilotDriveStopped)) {
+          if (!this.alarms.isOn(AlarmId.pilotDriveStopped)) this.opts.log(`drive fault: ${s.driveFault}`)
+          this.raise(AlarmId.pilotDriveStopped)
+        }
+      } else if (s) {
+        this.alarms.clear(AlarmId.pilotDriveStopped)
+      }
+    }
   }
 
   // Stop goto on the plotter takes the destination away under a pilot on
@@ -187,7 +311,7 @@ export class Bridge {
   // when it loses its nav data.
   private watchRoute(): void {
     const s = this.status
-    if (this.pending > 0) return
+    if (this.pending > 0 || this.waypointPending) return
     if (!s || !s.engaged) {
       this.onRoute = false
       this.routeMissing = 0
@@ -217,8 +341,9 @@ export class Bridge {
   }
 
   sendStatus(): void {
-    const mode = modeFor(this.status)
-    this.send(pilotModeMessage(mode))
+    const mode = this.inSetup() ? PilotMode.setup : this.waypointPending ? PilotMode.track : modeFor(this.status)
+    this.send(pilotModeMessage(mode, this.waypointPending ? SubMode.waypointConfirm : 0))
+    for (const m of this.alarms.tick()) this.send(m)
     if (this.opts.sendSeatalkModeDatagram) {
       this.send(seatalkModeDatagram(mode !== PilotMode.standby))
     }
@@ -296,8 +421,9 @@ export class Bridge {
 
   // Entry point for every reassembled message from the bus.
   handle(msg: N2kMessage): void {
+    if (msg.pgn === PGN.silenceAlarm) return this.silenced(msg)
     // SeaTalk1 heads (ST6002 …) behind a SeaTalk-STNG converter are
-    // pypilot-to-st6002's; the p70s and the Axiom send group functions.
+    // pypilot-to-st6002's; the Axiom sends group functions.
     if (msg.pgn !== PGN.groupFunction) return
     const own = this.bus.address()
     if (own === undefined || msg.dst !== own) return
@@ -310,6 +436,24 @@ export class Bridge {
     }
   }
 
+  // The Axiom silenced an alarm (broadcast). Silencing Pilot Way Point
+  // Advance confirms it.
+  private silenced(msg: N2kMessage): void {
+    const a = decodeSilenceAlarm(msg.data)
+    if (!a || a.group !== AlarmGroup.autopilot) return
+    if (!this.alarms.silence(a.id)) return
+    this.opts.log(`alarm ${a.id} silenced (from ${msg.src})`)
+    if (a.id === AlarmId.pilotWaypointAdvance) {
+      if (this.waypointPending) this.confirmWaypoint(msg.src)
+      else this.alarms.clear(a.id)
+    }
+  }
+
+  private confirmWaypoint(src: number): void {
+    this.endWaypoint()
+    this.run(`waypoint advance confirmed (from ${src}): back on the route`, () => this.pilot.setState('route'))
+  }
+
   private ack(src: number, gf: GroupFunction, code: number = PgnErrorCode.acknowledge): void {
     this.send(acknowledgeMessage(src, gf.pgn, gf.params.size, code))
   }
@@ -317,9 +461,11 @@ export class Bridge {
   private handleRequest(src: number, gf: GroupFunction): void {
     if (gf.pgn === PGN.seatalk && isRaymarine(gf)) {
       const prop = gf.params.get(4)?.[0]
-      const command = gf.params.get(5)?.[0]
-      if (prop === 0x6c && command !== undefined) {
-        const reply = pilotConfigurationReply(command, src, this.opts.hullType)
+      const field5 = gf.params.get(5) ?? []
+      const command = field5[0]
+      if (command !== undefined) {
+        const reply =
+          prop === SETUP_PARAMETER ? this.setup.parameter(command, src) : prop === SETUP_CATALOG ? this.setup.catalog(field5, src) : undefined
         if (reply) {
           this.send(reply)
           return
@@ -336,6 +482,7 @@ export class Bridge {
       this.ack(src, gf, PgnErrorCode.pgnNotSupported)
       return
     }
+    if (gf.pgn === PGN.seatalk) return this.setupWrite(src, gf)
     if (!this.status) {
       this.opts.log(`command from ${src} for ${gf.pgn}, but pypilot is not connected`)
       this.ack(src, gf, PgnErrorCode.pgnNotAvailable)
@@ -366,6 +513,26 @@ export class Bridge {
       .then(() => this.poll())
   }
 
+  // A setting changed on the Axiom's set-up page. The EV-1 acknowledges the
+  // five fields (field 6, the value, is inside field 5 here) and answers with
+  // the setting's new value.
+  private setupWrite(src: number, gf: GroupFunction): void {
+    const count = gf.params.size + 1
+    if (gf.params.get(4)?.[0] !== SETUP_PARAMETER) {
+      this.opts.log(`unsupported 126720 command from ${src}: prop ${gf.params.get(4)?.[0]?.toString(16)}`)
+      this.send(acknowledgeMessage(src, gf.pgn, count, PgnErrorCode.notSupported))
+      return
+    }
+    const { id, result } = this.setup.write(gf.params.get(5) ?? [])
+    const name = settingName(id)
+    const code = result === 'ok' ? PgnErrorCode.acknowledge : result === 'unavailable' ? PgnErrorCode.pgnNotAvailable : PgnErrorCode.notSupported
+    const why = result === 'jump' ? 'refused, not a small step from the value shown' : result
+    this.opts.log(`set-up page: ${name} from ${src}: ${why}`)
+    this.send(acknowledgeMessage(src, gf.pgn, count, code))
+    const reply = id === undefined ? undefined : this.setup.parameter(id, src)
+    if (reply) this.send(reply)
+  }
+
   private modeCommand(src: number, gf: GroupFunction): void {
     const mode = u16(gf.params.get(4))
     const sub = u16(gf.params.get(5))
@@ -382,7 +549,23 @@ export class Bridge {
       this.run(`tack ${direction} (from ${src})`, () => this.pilot.tack(direction))
       return
     }
+    if (mode !== PilotMode.setup && mode !== PilotMode.unchanged) this.setupUntil = 0
+    const confirming = this.waypointPending
+    if (mode !== PilotMode.unchanged && mode !== PilotMode.setup) this.endWaypoint()
     switch (mode) {
+      // The Axiom's pilot set-up page opens. The EV-1 is in standby then; an
+      // engaged pilot is not taken out of steering for it.
+      case PilotMode.setup:
+        if (this.status?.engaged) {
+          this.opts.log(`set-up page from ${src} refused: pilot engaged`)
+          this.ack(src, gf, PgnErrorCode.pgnNotAvailable)
+          return
+        }
+        this.ack(src, gf)
+        this.setupUntil = Date.now() + SETUP_TIMEOUT
+        this.opts.log(`set-up page open (from ${src})`)
+        this.sendStatus()
+        return
       case PilotMode.standby:
         this.ack(src, gf)
         this.onRoute = false
@@ -402,6 +585,14 @@ export class Bridge {
       case PilotMode.track:
       case PilotMode.trackEngaged:
         this.ack(src, gf)
+        if (confirming) return this.confirmWaypoint(src)
+        // Without a destination this is No Drift: pypilot's gps mode holds
+        // the course over ground.
+        if (this.nav.hasDestination?.() === false && this.pilot.setMode) {
+          this.onRoute = false
+          this.run(`no drift (from ${src})`, () => this.pilot.setMode!('gps'))
+          return
+        }
         this.run(`track (from ${src})`, () => this.pilot.setState('route'))
         return
       default:
@@ -427,7 +618,12 @@ export class Bridge {
     // Report the new target at once, so a quick second key press counts
     // from it and not from the old one.
     this.reportedTargetMagnetic = wanted
-    this.commanded = { kind: 'heading', value: wanted, until: Date.now() + 3000 }
+    this.offCourse?.newTarget(Date.now())
+    this.commanded = {
+      kind: 'heading',
+      value: wanted,
+      until: Date.now() + 3000
+    }
     this.send(lockedHeadingMessage(wanted))
     this.run(`adjust ${degrees}° (from ${src})`, () => this.pilot.adjust(adjustRadians(degrees)))
   }
@@ -459,5 +655,4 @@ export class Bridge {
       this.pilot.adjust(adjustRadians(starboard))
     )
   }
-
 }

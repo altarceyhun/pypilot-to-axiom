@@ -14,7 +14,7 @@ describe('config schema', () => {
   })
 
   it('shows the settings in titled groups, each setting in one', () => {
-    expect(Object.keys(groups)).toEqual(['pypilot', 'keys', 'nmea2000', 'extras', 'rudder'])
+    expect(Object.keys(groups)).toEqual(['pypilot', 'keys', 'alarms', 'nmea2000', 'extras'])
     for (const g of Object.values(groups)) {
       expect(g.type).toBe('object')
       expect(g.title).toBeTruthy()
@@ -39,7 +39,7 @@ describe('config schema', () => {
   // The Admin UI draws a drop-down only for `enum`; anyOf/const is a text box.
   it('offers every fixed choice as an enum with its default among them', () => {
     const choices = Object.entries(flat).filter(([, p]) => p.enum || p.anyOf)
-    expect(choices.map(([k]) => k).sort()).toEqual(['headingMode', 'hullType', 'routeLost', 'windMode'])
+    expect(choices.map(([k]) => k).sort()).toEqual(['headingMode', 'hullType', 'routeLost', 'waypointAdvance', 'windMode'])
     for (const [, p] of choices) {
       expect(p.anyOf).toBeUndefined()
       expect(p.enum).toContain(p.default)
@@ -57,9 +57,13 @@ describe('config schema', () => {
 
 describe('reading the saved configuration', () => {
   it('takes the groups the Admin UI saves', () => {
-    const c = readConfig({ pypilot: { pypilotHost: '192.168.1.168' }, rudder: { rudder: true } })
+    const c = readConfig({ pypilot: { pypilotHost: '192.168.1.168' }, extras: { rudder: true } })
     expect(c).toMatchObject({ pypilotHost: '192.168.1.168', rudder: true, canInterface: 'can0' })
-    expect(needsRegrouping({ pypilot: {}, rudder: {} })).toBe(false)
+    expect(needsRegrouping({ pypilot: {}, extras: {} })).toBe(false)
+    // the rudder group of before 6 Dec 2026 is read, and saved again in extras
+    const before = { pypilot: {}, rudder: { rudder: true, rudderInstance: 2 } }
+    expect(readConfig(before)).toMatchObject({ rudder: true, rudderInstance: 2 })
+    expect(needsRegrouping(before)).toBe(true)
   })
 
   it('takes an older configuration, in other groups or flat, and drops what is gone', () => {

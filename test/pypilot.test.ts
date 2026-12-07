@@ -113,7 +113,7 @@ const wrote = (f: { writes: string[] }, n: number) => until(() => f.writes.lengt
 describe('pypilot connection', () => {
   it('reads the watched values; status standby while disengaged', async () => {
     const { p } = await setup()
-    expect(await p.status()).toEqual({ state: 'standby', engaged: false, target: null })
+    expect(await p.status()).toEqual({ state: 'standby', engaged: false, target: null, driveFault: '' })
     expect(p.rudderRange()! / DEG).toBeCloseTo(25)
   })
 

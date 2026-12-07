@@ -1,7 +1,7 @@
-// pypilot-to-axiom: a Raymarine Axiom (or a p70s pilot head) controls
-// pypilot. The plugin owns one NMEA 2000 node, which claims as a Raymarine
-// course computer, and starts the modules turned on in its settings; each
-// module is in a folder of its own. SeaTalk1 pilot heads (ST6002 …) are
+// pypilot-to-axiom: a Raymarine Axiom controls pypilot. The plugin owns one
+// NMEA 2000 node, which claims as a Raymarine course computer, and starts
+// the modules turned on in its settings; each module is in a folder of its
+// own. SeaTalk1 pilot heads (ST6002 …) are
 // pypilot-to-st6002's.
 
 import { ConfigSchema, groupConfig, needsRegrouping, readConfig, type Config } from './config.js'
@@ -25,7 +25,7 @@ export default function plugin(app: any) {
     id: 'pypilot-to-axiom',
     name: 'pypilot to Axiom (experimental)',
     description:
-      'EXPERIMENTAL: a Raymarine Axiom or p70s controls pypilot and shows the rudder angle. Test at anchor first.',
+      'EXPERIMENTAL: a Raymarine Axiom controls pypilot and shows the rudder angle. Test at anchor first.',
     schema: () => ConfigSchema,
 
     start(config: unknown) {
