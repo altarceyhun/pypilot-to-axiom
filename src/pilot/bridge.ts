@@ -19,6 +19,12 @@ import {
   headingTrackControlMessage,
   SteeringMode,
   isRaymarine,
+  SOURCE_QUERY,
+  sourceQueryReply,
+  MDS_QUERY,
+  mdsQueryReply,
+  SOURCE_DETAIL,
+  sourceDetailReply,
   lockedHeadingMessage,
   pilotHeadingMessage,
   pilotModeMessage,
@@ -463,6 +469,20 @@ export class Bridge {
       const prop = gf.params.get(4)?.[0]
       const field5 = gf.params.get(5) ?? []
       const command = field5[0]
+      if (prop === SOURCE_QUERY[0] && command === SOURCE_QUERY[1]) {
+        this.send(sourceQueryReply(src))
+        return
+      }
+      // f0 85 comes as field 4 = f0 followed by 85 where field 5 would be
+      if (prop === MDS_QUERY[0] && gf.params.has(MDS_QUERY[1])) {
+        this.send(mdsQueryReply(src))
+        return
+      }
+      // f0 7d: field 5 is 7d 06 <a> <b>
+      if (prop === SOURCE_DETAIL[0] && command === SOURCE_DETAIL[1] && field5.length >= 4) {
+        this.send(sourceDetailReply(src, field5[2], field5[3]))
+        return
+      }
       if (command !== undefined) {
         const reply =
           prop === SETUP_PARAMETER ? this.setup.parameter(command, src) : prop === SETUP_CATALOG ? this.setup.catalog(field5, src) : undefined

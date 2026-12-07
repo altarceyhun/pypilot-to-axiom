@@ -47,6 +47,10 @@ export const MODEL_ID_MAX = 32
 // The product name the EV-1 has; still the model version, so a head that
 // looks there sees a Raymarine course computer.
 export const EV1_MODEL = 'EV-1 Course Computer'
+// The EV-1's own product code (E70096) and software version, as recorded,
+// so that a head sees the device a real course computer would be.
+export const EV1_PRODUCT_CODE = 29086
+export const EV1_SOFTWARE = '3.18 (RSCP V1 L4)'
 
 // Address claim and product information as a Raymarine course computer.
 // Manufacturer, class and function stay the EV-1's: the Axiom finds its
@@ -75,7 +79,7 @@ export function identity(o: Pick<CanBusOptions, 'uniqueNumber' | 'modelId' | 'so
       dst: 255,
       fields: {
         nmea2000Version: 2.1,
-        productCode: 1185,
+        productCode: EV1_PRODUCT_CODE,
         modelId: o.modelId.slice(0, MODEL_ID_MAX),
         softwareVersionCode: o.softwareVersion,
         modelVersion: EV1_MODEL,

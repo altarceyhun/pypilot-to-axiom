@@ -192,3 +192,32 @@ describe('settings', () => {
     expect(sets).toEqual([])
   })
 })
+
+describe('data source query', () => {
+  // The Axiom asks every Raymarine device this (126720 f0 7c). A device
+  // that does not answer is taken for a legacy one, and the Axiom then
+  // refuses manual data source selection for the whole network.
+  it('answers as the EV-1 does', () => {
+    const { bridge, sent } = setup(STANDBY)
+    bridge.handle(from('00 00 ef 01 ff ff ff ff ff ff 05 01 3b 07 03 04 04 f0 05 7c 06 00'))
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ pgn: PGN.seatalk, dst: 6 })
+    expect(sent[0].data).toEqual(hex('3b 9f f0 7c 00 02 06 01 07 01'))
+  })
+})
+
+describe('MDS queries from our Axiom', () => {
+  it('answers f0 85 as the SeaTalk-STNG converter does', () => {
+    const { bridge, sent } = setup(STANDBY)
+    bridge.handle(from('00 00 ef 01 ff ff ff ff ff ff 04 01 3b 07 03 04 04 f0 85 05 00'))
+    expect(sent.map((m) => m.data)).toEqual([hex('3b 9f f0 85 00 00 00 02 00 01')])
+    expect(sent[0]).toMatchObject({ pgn: PGN.seatalk, dst: 6 })
+  })
+
+  it('answers f0 7d as the EV-1 does', () => {
+    const { bridge, sent } = setup(STANDBY)
+    bridge.handle(from('00 00 ef 01 ff ff ff ff ff ff 05 01 3b 07 03 04 04 f0 05 7d 06 08 10'))
+    bridge.handle(from('00 00 ef 01 ff ff ff ff ff ff 05 01 3b 07 03 04 04 f0 05 7d 06 09 10'))
+    expect(sent.map((m) => m.data)).toEqual([hex('3b 9f f0 7d 08 10 00 01 00 00'), hex('3b 9f f0 7d 09 10 00 01 00 00')])
+  })
+})

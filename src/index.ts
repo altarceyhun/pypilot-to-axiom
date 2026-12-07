@@ -6,7 +6,7 @@
 
 import { ConfigSchema, groupConfig, needsRegrouping, readConfig, type Config } from './config.js'
 import type { Context, Module } from './module.js'
-import { CanBus } from './n2k/canbus.js'
+import { CanBus, EV1_SOFTWARE } from './n2k/canbus.js'
 import { guardEcho } from './n2k/echo.js'
 import { pilotModule } from './pilot/index.js'
 import { rudderModule } from './rudder/index.js'
@@ -46,7 +46,7 @@ export default function plugin(app: any) {
           preferredAddress: c.preferredAddress,
           uniqueNumber: c.uniqueNumber,
           modelId: c.deviceName?.trim() || 'pypilot',
-          softwareVersion: '1.0',
+          softwareVersion: EV1_SOFTWARE,
           serial: String(c.uniqueNumber),
           log,
           error

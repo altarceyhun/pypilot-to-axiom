@@ -210,6 +210,29 @@ export function isRaymarine(gf: GroupFunction): boolean {
   return !!m && m[0] === RAYMARINE[0] && (m[1] & 0x07) === (RAYMARINE[1] & 0x07)
 }
 
+// Data source query (126720 f0 7c). The Axiom asks every Raymarine device;
+// one that does not answer is taken for a legacy device, and the Axiom then
+// refuses manual data source selection for the whole network. The answer is
+// the EV-1's, as recorded; what its fields mean is not known.
+export const SOURCE_QUERY = [0xf0, 0x7c] as const
+// MDS (multiple data source) compliance query, 126720 f0 85. Our Axiom asks
+// it of every Raymarine device and lists the ones that do not answer as
+// not MDS-compliant. The answer is the E22158 SeaTalk-STNG converter's, as
+// recorded on this boat; what its fields mean is not known.
+export const MDS_QUERY = [0xf0, 0x85] as const
+export function mdsQueryReply(dst: number): OutMessage {
+  return { pgn: PGN.seatalk, dst, prio: 7, data: [...RAYMARINE, ...MDS_QUERY, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01] }
+}
+// Data source query, 126720 f0 7d <a> <b>: the EV-1 answers with the two
+// bytes and 00 01 00 00, as recorded.
+export const SOURCE_DETAIL = [0xf0, 0x7d] as const
+export function sourceDetailReply(dst: number, a: number, b: number): OutMessage {
+  return { pgn: PGN.seatalk, dst, prio: 7, data: [...RAYMARINE, ...SOURCE_DETAIL, a, b, 0x00, 0x01, 0x00, 0x00] }
+}
+export function sourceQueryReply(dst: number): OutMessage {
+  return { pgn: PGN.seatalk, dst, prio: 7, data: [...RAYMARINE, ...SOURCE_QUERY, 0x00, 0x02, 0x06, 0x01, 0x07, 0x01] }
+}
+
 // Acknowledge as the EV-1 does: one nibble per parameter, all zero, the
 // unused nibble of an odd count set to 0xf.
 export function acknowledgeMessage(
