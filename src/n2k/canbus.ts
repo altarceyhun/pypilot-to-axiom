@@ -139,7 +139,7 @@ export class CanBus implements Bus {
       // canboatjs answers every group function with "not supported"
       // unless told not to; the bridge answers them itself.
       disableNAKs: true,
-      transmitPGNs: [126208, 126720, 65288, 65345, 65359, 65360, 65379, 127237, 127245, 127257]
+      transmitPGNs: [126208, 126720, 65288, 65345, 65359, 65360, 65379, 127237, 127245, 127250, 127257]
     })
     this.canbus.on('data', (raw: any) => this.frame(raw))
   }

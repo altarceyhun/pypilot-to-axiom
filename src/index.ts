@@ -11,6 +11,7 @@ import { guardEcho } from './n2k/echo.js'
 import { pilotModule } from './pilot/index.js'
 import { rudderModule } from './rudder/index.js'
 import { attitudeModule } from './attitude/index.js'
+import { headingModule } from './heading/index.js'
 
 export { ConfigSchema, type Config } from './config.js'
 
@@ -59,7 +60,7 @@ export default function plugin(app: any) {
       // of Signal K
       guardEcho(app, () => b.address())
       const ctx: Context = { app, config: c, bus: b, log, error }
-      modules = [pilotModule(ctx), c.rudder ? rudderModule(ctx) : undefined, c.attitude ? attitudeModule(ctx) : undefined].filter(
+      modules = [pilotModule(ctx), c.rudder ? rudderModule(ctx) : undefined, c.heading ? headingModule(ctx) : undefined, c.attitude ? attitudeModule(ctx) : undefined].filter(
         (m): m is Module => m !== undefined
       )
       try {

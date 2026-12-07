@@ -136,6 +136,20 @@ const sendSeatalkModeDatagram = Type.Boolean({
 
 // Extra data for the Axiom
 
+const heading = Type.Boolean({
+  title: 'Send the heading',
+  description:
+    "pypilot's compass heading as a standard NMEA 2000 heading (PGN 127250), as a Raymarine course computer sends it: the Axiom lists the pilot as a heading source. Turn it off if another plugin (signalk-to-nmea2000) already sends this heading.",
+  default: true
+})
+
+const headingInterval = Type.Number({
+  title: 'Heading: send at most every (ms)',
+  default: 100,
+  minimum: 50,
+  maximum: 5000
+})
+
 const attitude = Type.Boolean({
   title: 'Send heel and pitch',
   description: 'pypilot measures heel and pitch; the Axiom can show them.',
@@ -209,6 +223,8 @@ export const FlatSchema = Type.Object({
   deviceName,
   hullType,
   sendSeatalkModeDatagram,
+  heading,
+  headingInterval,
   attitude,
   attitudeInterval,
   headingTrackControl,
@@ -225,7 +241,7 @@ export const GROUPS = {
   keys: ['headingMode', 'windMode', 'routeLost', 'waypointAdvance'],
   alarms: ['offCourseAlarm', 'offCourseDelay', 'driveStoppedAlarm'],
   nmea2000: ['canInterface', 'preferredAddress', 'uniqueNumber', 'deviceName', 'hullType', 'sendSeatalkModeDatagram'],
-  extras: ['attitude', 'attitudeInterval', 'headingTrackControl', 'rudder', 'rudderInstance', 'rudderInterval', 'rudderInvert', 'rudderSource']
+  extras: ['heading', 'headingInterval', 'attitude', 'attitudeInterval', 'headingTrackControl', 'rudder', 'rudderInstance', 'rudderInterval', 'rudderInvert', 'rudderSource']
 } as const
 
 // What the Admin UI shows: the settings in groups.
@@ -236,7 +252,7 @@ export const ConfigSchema = Type.Object(
     alarms: Type.Object({ offCourseAlarm, offCourseDelay, driveStoppedAlarm }, { title: 'Pilot alarms on the Axiom' }),
     nmea2000: Type.Object({ canInterface, preferredAddress, uniqueNumber, deviceName, hullType, sendSeatalkModeDatagram }, { title: 'NMEA 2000' }),
     extras: Type.Object(
-      { attitude, attitudeInterval, headingTrackControl, rudder, rudderInstance, rudderInterval, rudderInvert, rudderSource },
+      { heading, headingInterval, attitude, attitudeInterval, headingTrackControl, rudder, rudderInstance, rudderInterval, rudderInvert, rudderSource },
       { title: 'Extra data for the Axiom' }
     )
   },
@@ -259,6 +275,8 @@ export const defaults: Config = {
   deviceName: '',
   hullType: 'sail',
   sendSeatalkModeDatagram: true,
+  heading: true,
+  headingInterval: 100,
   attitude: true,
   attitudeInterval: 200,
   headingTrackControl: true,

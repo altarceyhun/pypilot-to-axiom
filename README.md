@@ -140,6 +140,10 @@ From its address (204):
 - **Steering status** (PGN 127237), once a second: the pilot mode, the
   heading to steer, the heading, and how far the rudder can go (pypilot's
   `rudder.range`).
+- **Heading** (PGN 127250, magnetic, ten times a second) from
+  `navigation.headingMagnetic` (pypilot's compass), so the Axiom lists the
+  pilot as a heading source. Turn off signalk-to-nmea2000's heading if you
+  use this, or there will be two headings from Signal K on the network.
 - **Heel and pitch** (PGN 127257) from `navigation.attitude` (pypilot's
   IMU).
 - **Rudder angle** (PGN 127245) from `steering.rudderAngle`, when turned
@@ -224,6 +228,8 @@ A short best-practice text is shown above the settings in the Admin UI.
 
 | Setting | Default | |
 |---|---|---|
+| Send the heading | on | |
+| Heading: send at most every (ms) | 100 | |
 | Send heel and pitch | on | |
 | Heel and pitch: send at most every (ms) | 200 | |
 | Send the steering status | on | |
