@@ -1,4 +1,4 @@
-// Pilot alarms, waypoint advance and No Drift, against messages recorded
+// Pilot alarms, waypoint advance and gps mode, against messages recorded
 // between an Axiom (address 6) and an EV-1 (address 204) on 5 Dec 2026.
 
 import { describe, expect, it, vi } from 'vitest'
@@ -226,6 +226,33 @@ describe('waypoint advance', () => {
     expect(alarmsSent(b.sent)).toEqual([hex('3b 9f ff 00 1d 01 00 00')])
   })
 
+  it('confirm: Track from another head confirms it, and the next advance asks again', async () => {
+    const { bridge, sent, calls, box } = await advance('confirm')
+    box.status = ROUTE
+    await bridge.poll()
+    sent.length = 0
+    bridge.sendStatus()
+    expect(modeSent(sent)[0].slice(2, 4)).toEqual([0x81, 0x01])
+    expect(alarmsSent(sent)).toEqual([hex('3b 9f ff 00 1d 01 00 00')])
+    expect(calls).toEqual(['routeLost'])
+    box.point = 'C'
+    await bridge.poll()
+    expect(calls).toEqual(['routeLost', 'routeLost'])
+    expect(alarmsSent(sent).at(-1)).toEqual(hex(EV1.waypointActive))
+  })
+
+  it('confirm: wind from another head drops the wait; holding on keeps it', async () => {
+    const { bridge, sent, calls, box } = await advance('confirm')
+    await bridge.poll()
+    bridge.sendStatus()
+    expect(modeSent(sent).at(-1)).toEqual(hex(EV1.trackWaitingMode))
+    box.status = { state: 'wind', engaged: true, target: 1, mode: 'wind' }
+    await bridge.poll()
+    bridge.handle(silence(AXIOM.silenceWaypoint))
+    await flush()
+    expect(calls).toEqual(['routeLost'])
+  })
+
   it('hold: holds the heading with the alarm; silencing does not go back to the route', async () => {
     const { bridge, sent, calls } = await advance('hold')
     expect(calls).toEqual(['routeLost'])
@@ -244,7 +271,7 @@ describe('waypoint advance', () => {
   })
 })
 
-describe('No Drift', () => {
+describe('gps mode', () => {
   it('Track without a destination engages pypilot gps; with one, the route', async () => {
     const a = setup({ state: 'standby', engaged: false, target: null }, {}, { destination: false })
     await a.bridge.poll()
@@ -258,8 +285,24 @@ describe('No Drift', () => {
     expect(b.calls).toEqual(['state route'])
   })
 
-  it('pypilot gps is reported as 385', async () => {
-    const { bridge, sent } = setup({ state: 'noDrift', engaged: true, target: 1, mode: 'gps' })
+  // 19 Dec 2026, under way: told 385, the Axiom took itself to be in Track
+  // when a route was started, and did not send Track.
+  it('pypilot gps with a destination is reported as Auto, and Track takes the route', async () => {
+    const nav = { destination: false }
+    const { bridge, sent, calls } = setup({ state: 'gps', engaged: true, target: 1, mode: 'gps' }, {}, nav)
+    await bridge.poll()
+    nav.destination = true
+    await bridge.poll()
+    bridge.sendStatus()
+    expect(modeSent(sent)[0].slice(2, 4)).toEqual([0x40, 0x00])
+    expect(calls).toEqual([]) // the boat does not turn by itself
+    bridge.handle(command(AXIOM.track))
+    await flush()
+    expect(calls).toEqual(['state route'])
+  })
+
+  it('pypilot gps without a destination is reported as 385', async () => {
+    const { bridge, sent } = setup({ state: 'gps', engaged: true, target: 1, mode: 'gps' }, {}, { destination: false })
     await bridge.poll()
     bridge.sendStatus()
     expect(modeSent(sent)[0].slice(2, 4)).toEqual([0x81, 0x01])

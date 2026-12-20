@@ -36,6 +36,7 @@ import {
   u16,
   type GroupFunction
 } from '../n2k/raymarine.js'
+import { ROUTE_LIST, decodeRouteList, type Position } from '../n2k/route.js'
 import { PilotSetup, SETUP_CATALOG, SETUP_PARAMETER, settingName } from './setup.js'
 import { Alarms, OffCourse, type OffCourseOptions } from './alarms.js'
 
@@ -77,6 +78,11 @@ export interface Pilot {
   // The destination it steered to is gone (Stop goto on the plotter): hold
   // the current heading instead. A pilot without it is left to itself.
   routeLost?(): Promise<void>
+  // Near a waypoint: leave the route for the course over ground the pilot
+  // steers now (pypilot gps). A pilot without it keeps to the route.
+  holdCourse?(): Promise<void>
+  // the pilot has a route it can follow now
+  routeOffered?(): boolean
   // Engage in one of the provider's own modes (pypilot gps or compass).
   setMode?(mode: string): Promise<void>
   // The provider's own settings, for the Axiom's pilot set-up page: read
@@ -85,9 +91,10 @@ export interface Pilot {
   set?(name: string, value: number): void
 }
 
-// Live boat data, read from the Signal K data model.
+// Live boat data: heading and rudder from pypilot, the rest from Signal K.
 export interface Navigation {
-  headingTrue(): number | undefined
+  // for a source without a magnetic heading
+  headingTrue?(): number | undefined
   headingMagnetic(): number | undefined
   variation(): number | undefined
   windAngleApparent(): number | undefined
@@ -95,10 +102,21 @@ export interface Navigation {
   windAngleTrue?(): number | undefined
   // whether the Course API has a destination; undefined when not known
   hasDestination?(): boolean | undefined
-  // steering.rudderAngle, radians, + to starboard
+  // read the destination anew, before each poll
+  refresh?(): Promise<void>
+  // radians, + to starboard
   rudderAngle?(): number | undefined
   // the waypoint steered to, as a string to compare; undefined when none
   nextPoint?(): string | undefined
+  // metres from the boat to it
+  pointDistance?(): number | undefined
+  // the boat is past it on the leg
+  pointBehind?(): boolean | undefined
+  // start the leg at the boat, so that the cross track error is 0
+  restartLeg?(): Promise<void>
+  // the plotter stopped navigating to this point: clear the destination if
+  // it is that one; whether it was
+  plotterStopped?(point: Position): Promise<boolean>
 }
 
 export interface BridgeOptions {
@@ -129,7 +147,20 @@ export interface BridgeOptions {
 // never say so.
 const SETUP_TIMEOUT = 10 * 60 * 1000
 
-const HEADING_STATES = new Set(['auto', 'noDrift', 'route'])
+// This near the waypoint (m) the pilot stops steering for it: the bearing to
+// it swings round as the boat passes (19 Dec 2026: 258° to 43° in two
+// seconds, at the end of a route).
+const HOLD_DISTANCE = 50
+// A new waypoint within this time (ms) after passing the old one is steered
+// to without asking.
+const RESUME_WINDOW = 30 * 1000
+// The boat has not passed it after this long (ms): as if it had.
+const PASS_TIMEOUT = 3 * 60 * 1000
+// A destination that goes this near the waypoint (m) is the end of the route
+// (Freeboard closes it at its arrival circle), not a Stop on the way.
+const END_DISTANCE = 150
+
+const HEADING_STATES = new Set(['auto', 'gps', 'route'])
 
 const DEG = Math.PI / 180
 
@@ -147,8 +178,8 @@ export function modeFor(status: PilotStatus | undefined): number {
     case 'wind':
       return PilotMode.wind
     case 'route':
-    // No Drift: the EV-1 reports 385 (canboat: "No Drift, COG referenced")
-    case 'noDrift':
+    // pypilot's gps mode has no Raymarine mode of its own: Track is nearest
+    case 'gps':
       return PilotMode.trackEngaged
     case 'auto':
       return PilotMode.auto
@@ -184,7 +215,23 @@ export class Bridge {
   private readonly offCourse: OffCourse | undefined
   // a waypoint advance waits for the Axiom to confirm it
   private waypointPending = false
+  // the pilot has taken the hold of a waypoint advance
+  private waypointHeld = false
   private lastPoint: string | undefined
+  // what each plotter on the bus steers to, from its route list
+  private readonly plotterPoints = new Map<number, Position>()
+  // holding the course near this waypoint since then, and once it is passed
+  // until when a new one is taken
+  private near: { point: string; since: number; until?: number } | undefined
+  // the waypoint was seen ahead of the boat on this leg
+  private ahead: string | undefined
+  // the route complete alarm is on, since this pilot state (undefined: the
+  // pilot is still changing over)
+  private routeEnded: { state?: string | null } | undefined
+  // polls without a destination near the waypoint
+  private pointMissing = 0
+  // from the boat to the waypoint when last on the route
+  private lastDistance: number | undefined
 
   constructor(
     private readonly bus: Bus,
@@ -228,10 +275,11 @@ export class Bridge {
     return this.status
   }
 
-  async poll(): Promise<void> {
+  async poll(now = Date.now()): Promise<void> {
     if (this.polling) return
     this.polling = true
     try {
+      await this.nav.refresh?.()
       this.status = await this.pilot.status()
     } catch (e) {
       this.status = undefined
@@ -239,9 +287,111 @@ export class Bridge {
     } finally {
       this.polling = false
     }
+    this.watchArrival(now)
     this.watchRoute()
     this.watchWaypoint()
     this.watchAlarms()
+  }
+
+  // The plotter does not say which waypoint is the last one, so near every
+  // waypoint (or past it) the pilot goes over to the course it steers, and
+  // back on the route when a new waypoint comes. An Axiom that advances by
+  // itself does so earlier, about 90 m off, and nothing of this is seen.
+  private watchArrival(now: number): void {
+    if (this.pending > 0 || this.waypointPending || !this.pilot.holdCourse) return
+    const s = this.status
+    const point = this.nav.nextPoint?.()
+    if (this.routeEnded) {
+      this.routeEnded.state ??= s?.state
+      if (!s?.engaged || s.state !== this.routeEnded.state) {
+        this.routeEnded = undefined
+        this.alarms.clear(AlarmId.pilotRouteComplete)
+      }
+    }
+    if (!s?.engaged) {
+      this.near = undefined
+      this.ahead = undefined
+      return
+    }
+    const near = this.near
+    if (near) {
+      if (s.state !== 'gps' && s.state !== 'route') {
+        // someone chose another mode
+        this.near = undefined
+        return
+      }
+      if (near.until === undefined) {
+        const distance = this.nav.pointDistance?.()
+        const closing = point === near.point && this.nav.pointBehind?.() === false && distance !== undefined && distance <= HOLD_DISTANCE
+        // a new waypoint is taken below, whenever it comes before that
+        if (point === undefined || (point === near.point && !closing) || now - near.since >= PASS_TIMEOUT) near.until = now + RESUME_WINDOW
+      }
+      if (near.until !== undefined && now >= near.until) {
+        this.near = undefined
+        if (s.state === 'gps' && point !== undefined) {
+          this.opts.log('no new waypoint: staying on the course')
+          this.routeComplete()
+        }
+      } else if (point === undefined || point === near.point) {
+        // Track from another head would turn the boat back to it
+        if (s.state === 'route') this.holdCourse()
+        this.pointMissing = point === undefined ? this.pointMissing + 1 : 0
+        if (this.pointMissing === 2) this.routeComplete()
+        return
+      } else if (s.state === 'gps') {
+        this.newWaypoint()
+        return
+      } else {
+        this.near = undefined
+      }
+    }
+    if (s.state !== 'route' || point === undefined) return
+    const distance = this.nav.pointDistance?.()
+    const behind = this.nav.pointBehind?.()
+    this.lastDistance = distance
+    if (behind === false) this.ahead = point
+    if ((distance !== undefined && distance < HOLD_DISTANCE) || (behind && this.ahead === point)) {
+      this.near = { point, since: now }
+      this.pointMissing = 0
+      this.ahead = undefined
+      this.holdCourse()
+    }
+  }
+
+  private routeComplete(): void {
+    this.routeEnded ??= {}
+    this.raise(AlarmId.pilotRouteComplete)
+  }
+
+  private holdCourse(): void {
+    this.onRoute = false
+    this.run('near the waypoint: holding the course over ground', () => this.pilot.holdCourse!())
+  }
+
+  private newWaypoint(): void {
+    const how = this.opts.waypointAdvance ?? 'auto'
+    if (how !== 'auto') {
+      this.near = undefined
+      this.waypointPending = how === 'confirm'
+      this.waypointHeld = true
+      this.raise(AlarmId.pilotWaypointAdvance)
+      return
+    }
+    if (this.pilot.routeOffered?.() === false) return
+    this.run('new waypoint: back on the route', () => this.backOnRoute())
+  }
+
+  private async backOnRoute(): Promise<void> {
+    try {
+      await this.nav.restartLeg?.()
+    } catch (e) {
+      this.opts.log(`cross track error not reset: ${String(e)}`)
+    }
+    // not over a mode chosen meanwhile, and never out of standby
+    const s = await this.pilot.status()
+    if (!s?.engaged || s.state !== 'gps') return
+    await this.pilot.setState('route')
+    this.near = undefined
   }
 
   // The plotter moved on to the next waypoint (Signal K's next point
@@ -249,7 +399,8 @@ export class Bridge {
   // current heading, the Axiom is told Track waiting for confirmation and
   // shows Pilot Way Point Advance; it confirms by silencing that or with
   // Track again. With "hold" it holds the heading, with the alarm, and stays
-  // so.
+  // so. Back on the route from anywhere else (another head, pypilot itself)
+  // confirms it as well, and wind mode drops it.
   private watchWaypoint(): void {
     if (this.pending > 0) return
     const point = this.nav.nextPoint?.()
@@ -257,6 +408,10 @@ export class Bridge {
     this.lastPoint = point
     const s = this.status
     if (!s?.engaged) this.endWaypoint()
+    else if (this.waypointHeld && (s.state === 'route' || s.state === 'wind')) {
+      this.opts.log(`waypoint advance ${s.state === 'route' ? 'confirmed' : 'dropped'}: pilot put in ${s.state} elsewhere`)
+      this.endWaypoint()
+    }
     const how = this.opts.waypointAdvance ?? 'auto'
     if (how === 'auto' || !this.pilot.routeLost || this.waypointPending) return
     if (!s?.engaged || s.state !== 'route') return
@@ -264,12 +419,16 @@ export class Bridge {
     this.onRoute = false
     this.waypointPending = how === 'confirm'
     this.raise(AlarmId.pilotWaypointAdvance)
-    this.run(`waypoint advance: holding the current heading${how === 'confirm' ? ' until the Axiom confirms' : ''}`, () => this.pilot.routeLost!())
+    this.run(`waypoint advance: holding the current heading${how === 'confirm' ? ' until the Axiom confirms' : ''}`, async () => {
+      await this.pilot.routeLost!()
+      this.waypointHeld = true
+    })
     if (this.waypointPending) this.send(pilotModeMessage(PilotMode.track, SubMode.waypointConfirm))
   }
 
   private endWaypoint(): void {
     this.waypointPending = false
+    this.waypointHeld = false
     this.alarms.clear(AlarmId.pilotWaypointAdvance)
   }
 
@@ -334,6 +493,7 @@ export class Bridge {
     if (++this.routeMissing < 2) return
     this.onRoute = false
     this.routeMissing = 0
+    if (destination === false && this.lastDistance !== undefined && this.lastDistance < END_DISTANCE) this.routeComplete()
     const why = s.state === 'route' ? 'destination gone' : `pilot left the route for ${s.state}`
     if (!this.pilot.routeLost || this.opts.routeLost === 'off') {
       this.opts.log(`route lost (${why}): left to the pilot`)
@@ -347,8 +507,16 @@ export class Bridge {
     this.bus.send(msg)
   }
 
+  // pypilot in gps mode while there is a destination: not 385 (the
+  // word for Track) but Auto, else the Axiom takes the route to be
+  // followed and does not send Track (under way, 19 Dec 2026).
+  private mode(): number {
+    if (!this.near && this.status?.engaged && this.status.state === 'gps' && this.nav.hasDestination?.() === true) return PilotMode.auto
+    return modeFor(this.status)
+  }
+
   sendStatus(): void {
-    const mode = this.inSetup() ? PilotMode.setup : this.waypointPending ? PilotMode.track : modeFor(this.status)
+    const mode = this.inSetup() ? PilotMode.setup : this.waypointPending ? PilotMode.track : this.mode()
     this.send(pilotModeMessage(mode, this.waypointPending ? SubMode.waypointConfirm : 0))
     for (const m of this.alarms.tick()) this.send(m)
     if (this.opts.sendSeatalkModeDatagram) {
@@ -360,7 +528,7 @@ export class Bridge {
   // rudder limit may be what the Axiom scales its rudder bar by.
   sendHeadingTrackControl(): void {
     const s = this.status
-    const mode = modeFor(s)
+    const mode = this.mode()
     const steeringMode =
       mode === PilotMode.standby
         ? SteeringMode.mainSteering
@@ -388,7 +556,7 @@ export class Bridge {
   headingMagnetic(): number | undefined {
     const m = this.nav.headingMagnetic()
     if (m !== undefined) return m
-    const t = this.nav.headingTrue()
+    const t = this.nav.headingTrue?.()
     return t === undefined ? undefined : t - (this.nav.variation() ?? 0)
   }
 
@@ -429,6 +597,7 @@ export class Bridge {
   // Entry point for every reassembled message from the bus.
   handle(msg: N2kMessage): void {
     if (msg.pgn === PGN.silenceAlarm) return this.silenced(msg)
+    if (msg.pgn === ROUTE_LIST) return this.routeList(msg)
     if (msg.pgn === PGN.seatalk) {
       const reply = msg.dst === this.bus.address() ? mdsSelectReply(msg.data, msg.src) : undefined
       if (reply) this.send(reply)
@@ -448,6 +617,26 @@ export class Bridge {
     }
   }
 
+  // Stop Navigation: the Axiom sends an empty route list within a second.
+  // Signal K counts it as navigation data still coming and keeps the
+  // destination for another 15 s (19 Dec 2026), with the pilot still on the
+  // old route. A plotter that goes off sends no empty list.
+  private routeList(msg: N2kMessage): void {
+    const r = decodeRouteList(msg.data)
+    if (r === undefined) return
+    if (r !== 'empty') {
+      this.plotterPoints.set(msg.src, r)
+      return
+    }
+    const point = this.plotterPoints.get(msg.src)
+    this.plotterPoints.delete(msg.src)
+    if (!point || !this.nav.plotterStopped) return
+    this.nav.plotterStopped(point).then(
+      (cleared) => cleared && this.opts.log(`navigation stopped on the plotter (${msg.src}): destination cleared`),
+      (e) => this.opts.error(`destination not cleared: ${String(e)}`)
+    )
+  }
+
   // The Axiom silenced an alarm (broadcast). Silencing Pilot Way Point
   // Advance confirms it.
   private silenced(msg: N2kMessage): void {
@@ -455,6 +644,7 @@ export class Bridge {
     if (!a || a.group !== AlarmGroup.autopilot) return
     if (!this.alarms.silence(a.id)) return
     this.opts.log(`alarm ${a.id} silenced (from ${msg.src})`)
+    if (a.id === AlarmId.pilotRouteComplete) this.alarms.clear(a.id)
     if (a.id === AlarmId.pilotWaypointAdvance) {
       if (this.waypointPending) this.confirmWaypoint(msg.src)
       else this.alarms.clear(a.id)
@@ -463,7 +653,8 @@ export class Bridge {
 
   private confirmWaypoint(src: number): void {
     this.endWaypoint()
-    this.run(`waypoint advance confirmed (from ${src}): back on the route`, () => this.pilot.setState('route'))
+    const inGps = this.status?.state === 'gps'
+    this.run(`waypoint advance confirmed (from ${src}): back on the route`, () => (inGps ? this.backOnRoute() : this.pilot.setState('route')))
   }
 
   private ack(src: number, gf: GroupFunction, code: number = PgnErrorCode.acknowledge): void {
@@ -614,11 +805,15 @@ export class Bridge {
       case PilotMode.trackEngaged:
         this.ack(src, gf)
         if (confirming) return this.confirmWaypoint(src)
-        // Without a destination this is No Drift: pypilot's gps mode holds
-        // the course over ground.
+        if (this.near && this.near.point === this.nav.nextPoint?.()) {
+          this.opts.log(`track (from ${src}): waiting for the next waypoint`)
+          return
+        }
+        // Without a destination there is nothing to follow: pypilot's gps
+        // mode holds the course over ground.
         if (this.nav.hasDestination?.() === false && this.pilot.setMode) {
           this.onRoute = false
-          this.run(`no drift (from ${src})`, () => this.pilot.setMode!('gps'))
+          this.run(`track without a destination (from ${src}): gps`, () => this.pilot.setMode!('gps'))
           return
         }
         this.run(`track (from ${src})`, () => this.pilot.setState('route'))

@@ -57,7 +57,7 @@ describe('mode mapping', () => {
     expect(modeFor(undefined)).toBe(PilotMode.standby)
     expect(modeFor({ state: 'standby', engaged: false, target: null })).toBe(PilotMode.standby)
     expect(modeFor({ state: 'auto', engaged: true, target: 1 })).toBe(PilotMode.auto)
-    expect(modeFor({ state: 'noDrift', engaged: true, target: 1 })).toBe(PilotMode.trackEngaged)
+    expect(modeFor({ state: 'gps', engaged: true, target: 1 })).toBe(PilotMode.trackEngaged)
     expect(modeFor({ state: 'wind', engaged: true, target: 1 })).toBe(PilotMode.wind)
     expect(modeFor({ state: 'route', engaged: true, target: 1 })).toBe(PilotMode.trackEngaged)
   })

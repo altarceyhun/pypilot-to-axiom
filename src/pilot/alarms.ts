@@ -79,7 +79,7 @@ const wrap = (rad: number): number => {
 }
 
 export interface CourseReading {
-  // the pilot steers to a heading (auto, No Drift, route)
+  // the pilot steers to a heading (auto, gps, route)
   steering: boolean
   // what the pilot holds and where the boat points, in the same reference
   target?: number

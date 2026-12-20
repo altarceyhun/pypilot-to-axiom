@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createRequire } from 'node:module'
-import { attitudeMessage, readAttitude } from '../src/attitude/index.js'
-import { Forwarder } from '../src/n2k/forward.js'
+import { attitudeMessage } from '../src/attitude/index.js'
 import { headingTrackControlMessage, SteeringMode } from '../src/n2k/raymarine.js'
 
 const DEG = Math.PI / 180
@@ -29,28 +28,6 @@ describe('PGN 127257 Attitude', () => {
     const f = parse(127257, attitudeMessage({ roll: 5 * DEG }).data).fields
     expect(f.yaw).toBeUndefined()
     expect(f.roll).toBeCloseTo(5 * DEG, 4)
-  })
-
-  it('reads the Signal K attitude object, nothing else', () => {
-    expect(readAttitude({ roll: 0.1, pitch: 0.02, yaw: null })).toEqual({ roll: 0.1, pitch: 0.02, yaw: undefined })
-    expect(readAttitude({ yaw: 1 })).toBeUndefined()
-    expect(readAttitude(3)).toBeUndefined()
-  })
-
-  it('forwards at most every interval, never from NMEA 2000', () => {
-    let now = 0
-    const sent: unknown[] = []
-    const f = new Forwarder({ send: (a) => sent.push(a), read: readAttitude, intervalMs: 200, now: () => now })
-    f.update({ value: { roll: 0.1 }, source: 'pypilot' })
-    now = 100
-    f.update({ value: { roll: 0.2 }, source: 'pypilot' })
-    now = 300
-    f.update({ value: { roll: 0.3 }, source: 'can0.204', fromN2k: true })
-    f.update({ value: { roll: 0.4 }, source: 'pypilot' })
-    expect(sent).toEqual([
-      { roll: 0.1, pitch: undefined, yaw: undefined },
-      { roll: 0.4, pitch: undefined, yaw: undefined }
-    ])
   })
 })
 

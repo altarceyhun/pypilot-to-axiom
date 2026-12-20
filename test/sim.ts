@@ -20,7 +20,7 @@ export class SimulatedPilot implements Pilot {
 
   // The target is reported true.
   private headingTrue(): number | null {
-    const t = this.nav.headingTrue()
+    const t = this.nav.headingTrue?.()
     if (t !== undefined) return t
     const m = this.nav.headingMagnetic()
     return m === undefined ? null : m + (this.nav.variation() ?? 0)

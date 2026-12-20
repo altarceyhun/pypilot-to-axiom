@@ -8,7 +8,7 @@
 import { EventEmitter } from 'node:events'
 import { createRequire } from 'node:module'
 import type { Bus } from '../pilot/bridge.js'
-import { FastPacketAssembler, toActisense, type N2kMessage, type OutMessage, type RawFrame } from './n2k.js'
+import { FastPacketAssembler, canId, fastPacketFrames, isFastPacket, toActisense, type N2kMessage, type OutMessage, type RawFrame } from './n2k.js'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -109,6 +109,7 @@ export class CanBus implements Bus {
   private readonly assembler = new FastPacketAssembler()
   private parser: any
   private claimed = false
+  private fastSeq = 0
 
   constructor(
     private opts: CanBusOptions,
@@ -198,6 +199,17 @@ export class CanBus implements Bus {
   }
 
   send(msg: OutMessage): void {
+    // canboatjs sends anything up to 8 bytes as one plain frame (126720
+    // excepted); a short fast-packet message, such as a 126208 Acknowledge,
+    // must still go as a fast packet.
+    const address = this.address()
+    const channel = this.canbus?.channel
+    if (isFastPacket(msg.pgn) && msg.pgn !== 126720 && msg.data.length <= 8 && address !== undefined && channel) {
+      const id = canId(msg.pgn, msg.prio, msg.dst, address)
+      for (const data of fastPacketFrames(msg.data, this.fastSeq)) channel.send({ id, ext: true, data: Buffer.from(data) })
+      this.fastSeq = (this.fastSeq + 1) & 7
+      return
+    }
     this.canbus?.sendPGN(toActisense(msg))
   }
 

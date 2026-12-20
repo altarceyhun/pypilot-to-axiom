@@ -1,16 +1,14 @@
-// Rudder angle to NMEA 2000, in place of signalk-rudder-n2k:
-// steering.rudderAngle (radians, + to starboard, as in Signal K) goes out
-// as PGN 127245 Rudder, so the Axiom's rudder bar and any instrument show
-// it. Written anew for this plugin.
+// Rudder angle to NMEA 2000, in place of signalk-rudder-n2k: the angle of
+// pypilot's rudder sensor, straight from pypilot, goes out as PGN 127245
+// Rudder, so the Axiom's rudder bar and any instrument show it.
 //
 // It is sent from the plugin's own node (address 204), as a Raymarine
-// course computer reports its rudder reference. Values that came from
-// NMEA 2000 are left out, so a 127245 coming back into Signal K is never
-// sent again.
+// course computer reports its rudder reference.
 
 import type { Context, Module } from '../module.js'
 import type { OutMessage } from '../n2k/n2k.js'
-import { Forwarder, finite, follow, isN2kSource } from '../n2k/forward.js'
+import { Repeater } from '../n2k/repeat.js'
+import { rudder } from '../pilot/boat.js'
 
 const RAD_PER_UNIT = 1e-4
 const NOT_AVAILABLE = 0x7fff
@@ -29,67 +27,20 @@ export function rudderMessage(position: number, instance = 0): OutMessage {
   }
 }
 
-export interface RudderOptions {
-  send: (position: number) => void
-  // at most one message per this many ms
-  intervalMs: number
-  // only this $source; empty: any source that is not NMEA 2000
-  source?: string
-  invert?: boolean
-  now?: () => number
-}
-
-// steering.rudderAngle, the sign turned round when told.
-export class RudderSender extends Forwarder<number> {
-  constructor(o: RudderOptions) {
-    super({
-      ...o,
-      read: (v) => {
-        const n = finite(v)
-        return n === undefined ? undefined : o.invert ? -n : n
-      }
-    })
-  }
-}
-
-export { isN2kSource }
-
 export function rudderModule(ctx: Context): Module {
-  const { app, config: c, log, error } = ctx
-  const instance = c.rudderInstance ?? 0
-  const sender = new RudderSender({
-    intervalMs: c.rudderInterval ?? 200,
-    source: c.rudderSource || undefined,
-    invert: c.rudderInvert,
-    send: (position) => {
-      if (!ctx.bus || ctx.bus.address() === undefined) return
-      ctx.bus.send(rudderMessage(position, instance))
-    }
+  const { bus, pypilot, config: c, error } = ctx
+  const repeater = new Repeater<number>({
+    intervalMs: c.rudderInterval,
+    read: () => rudder(pypilot),
+    send: (r) => {
+      if (bus?.address() !== undefined) bus.send(rudderMessage(c.rudderInvert ? -r : r, c.rudderInstance))
+    },
+    error: (e) => error(`rudder: ${e}`)
   })
-  let unsubscribe: (() => void) | undefined
   return {
     name: 'rudder',
-    start() {
-      unsubscribe = follow(app, 'steering.rudderAngle', (u) => {
-        try {
-          sender.update(u)
-        } catch (e) {
-          error(`rudder: ${String(e)}`)
-        }
-      })
-      if (!unsubscribe) {
-        error('rudder: no Signal K stream for steering.rudderAngle')
-        return
-      }
-      log(`rudder: steering.rudderAngle → 127245 from address ${c.preferredAddress}`)
-    },
-    stop() {
-      unsubscribe?.()
-      unsubscribe = undefined
-    },
-    status() {
-      const n = sender.counts()
-      return n.sent > 0 ? 'rudder sent' : n.skipped > 0 ? 'rudder: only NMEA 2000 values, none sent' : 'rudder: no value yet'
-    }
+    start: () => repeater.start(),
+    stop: () => repeater.stop(),
+    status: () => (repeater.active ? 'rudder sent' : 'rudder: no angle from pypilot')
   }
 }

@@ -9,6 +9,7 @@ import type { Context, Module } from './module.js'
 import { CanBus, EV1_SOFTWARE } from './n2k/canbus.js'
 import { guardEcho } from './n2k/echo.js'
 import { pilotModule } from './pilot/index.js'
+import { PypilotConnection } from './pilot/pypilot.js'
 import { rudderModule } from './rudder/index.js'
 import { attitudeModule } from './attitude/index.js'
 import { headingModule } from './heading/index.js'
@@ -59,7 +60,7 @@ export default function plugin(app: any) {
       // our own messages, read back by the server from NMEA 2000, stay out
       // of Signal K
       guardEcho(app, () => b.address())
-      const ctx: Context = { app, config: c, bus: b, log, error }
+      const ctx: Context = { app, config: c, bus: b, pypilot: new PypilotConnection(c.pypilotHost, c.pypilotPort, log), log, error }
       modules = [pilotModule(ctx), c.rudder ? rudderModule(ctx) : undefined, c.heading ? headingModule(ctx) : undefined, c.attitude ? attitudeModule(ctx) : undefined].filter(
         (m): m is Module => m !== undefined
       )

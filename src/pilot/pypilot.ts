@@ -21,6 +21,11 @@ export const WATCH: Record<string, true | number> = {
   'ap.modes': true,
   'ap.heading': 0.5,
   'ap.heading_command': true,
+  // the boat's own data, from pypilot's sensors (boat.ts)
+  'imu.heading_lowpass': 0.1,
+  'imu.pitch': 0.1,
+  'imu.roll': 0.1,
+  'rudder.angle': 0.1,
   'ap.tack.state': true,
   'rudder.range': true,
   // drive faults, for Pilot Drive Stopped
@@ -34,6 +39,8 @@ export class PypilotConnection {
   readonly values = new Map<string, unknown>()
   // how many updates of each value came in, to wait for a fresh one
   private readonly counts = new Map<string, number>()
+  // when each value last came in
+  private readonly times = new Map<string, number>()
   private socket: net.Socket | undefined
   private timer: NodeJS.Timeout | undefined
   private buffer = ''
@@ -69,6 +76,13 @@ export class PypilotConnection {
 
   updates(name: string): number {
     return this.counts.get(name) ?? 0
+  }
+
+  // a number that came in at most so many ms ago
+  fresh(name: string, maxAgeMs: number): number | undefined {
+    const v = this.values.get(name)
+    if (typeof v !== 'number' || !Number.isFinite(v)) return undefined
+    return Date.now() - (this.times.get(name) ?? -Infinity) <= maxAgeMs ? v : undefined
   }
 
   set(name: string, value: unknown): void {
@@ -110,6 +124,7 @@ export class PypilotConnection {
       const name = line.slice(0, eq)
       const text = line.slice(eq + 1)
       this.counts.set(name, (this.counts.get(name) ?? 0) + 1)
+      this.times.set(name, Date.now())
       try {
         this.values.set(name, JSON.parse(text))
       } catch {
@@ -217,8 +232,8 @@ export class PypilotPilot implements Pilot {
     const heading = this.num('ap.heading')
     const tack = this.v('ap.tack.state')
     return {
-      // gps holds the course over ground: Raymarine's No Drift
-      state: mode === 'gps' ? 'noDrift' : family,
+      // gps holds the course over ground; Raymarine has no such mode
+      state: mode === 'gps' ? 'gps' : family,
       engaged: true,
       // a mode just engaged shows its target once it has settled
       target: (this.settling !== undefined && this.settling === mode) || command === undefined ? null : command * DEG,
@@ -330,7 +345,7 @@ export class PypilotPilot implements Pilot {
     if (mode === 'compass') {
       const m = nav.headingMagnetic()
       if (m !== undefined) return m
-      const t = nav.headingTrue()
+      const t = nav.headingTrue?.()
       return t === undefined ? undefined : t - (nav.variation() ?? 0)
     }
     return undefined
@@ -340,13 +355,43 @@ export class PypilotPilot implements Pilot {
     this.conn.set('ap.enabled', false)
   }
 
-  // Hold the current heading in the mode the Auto key takes. pypilot keeps
-  // the heading error when the mode changes, and leaves nav for gps on its
-  // own when the route goes, so keep counts as coming from nav: compass.
+  // Hold the current heading in the mode the Auto key takes. pypilot leaves
+  // nav for gps on its own when the route goes, so keep counts as coming from
+  // nav: compass. pypilot also keeps the heading error (up to 30°) when the
+  // mode changes, so in a turn it would go on turning: the target is set to
+  // the heading, unless someone chose another one or another mode meanwhile.
   async routeLost(): Promise<void> {
-    if (!this.enabled) return
-    const mode = chooseMode({ family: 'auto', headingMode: this.opts.headingMode }, this.modes, 'nav')
+    await this.hold(chooseMode({ family: 'auto', headingMode: this.opts.headingMode }, this.modes, 'nav'), 0)
+  }
+
+  // Near a waypoint: gps mode, on the course steered on the leg. Only a
+  // target well off the course (the bearing has swung already) is given up.
+  async holdCourse(): Promise<void> {
+    if (this.mode === 'nav') await this.hold('gps', 10)
+  }
+
+  routeOffered(): boolean {
+    return this.modes.includes('nav')
+  }
+
+  private async hold(mode: string, tolerance: number): Promise<void> {
+    if (!this.enabled || this.mode === mode) return
     await this.engageIn(mode)
+    // the first heading after the change may still be the old mode's
+    if (!(await this.freshHeading())) return
+    const carried = this.num('ap.heading_command')
+    if (!(await this.freshHeading())) return
+    const heading = this.num('ap.heading')
+    if (heading === undefined || !this.enabled || this.mode !== mode) return
+    if (this.num('ap.heading_command') !== carried) return
+    if (carried !== undefined && angleDiff(carried * DEG, heading * DEG) <= tolerance * DEG) return
+    this.conn.set('ap.heading_command', heading)
+    this.log(`pypilot: holding ${heading.toFixed(1)}°`)
+  }
+
+  private freshHeading(): Promise<boolean> {
+    const seen = this.conn.updates('ap.heading')
+    return this.waitFor(() => this.conn.updates('ap.heading') > seen, 20)
   }
 
   // The bridge means "+ turns to starboard" and asks for whole degrees as

@@ -51,14 +51,14 @@ describe('config schema', () => {
   })
 
   it('lets the optional texts stay empty', () => {
-    for (const g of Object.values(groups)) for (const k of ['deviceName', 'rudderSource']) expect(g.required ?? []).not.toContain(k)
+    for (const g of Object.values(groups)) expect(g.required ?? []).not.toContain('deviceName')
   })
 })
 
 describe('reading the saved configuration', () => {
   it('takes the groups the Admin UI saves', () => {
-    const c = readConfig({ pypilot: { pypilotHost: '192.168.1.168' }, extras: { rudder: true } })
-    expect(c).toMatchObject({ pypilotHost: '192.168.1.168', rudder: true, canInterface: 'can0' })
+    const c = readConfig({ pypilot: { pypilotHost: '192.168.1.10' }, extras: { rudder: true } })
+    expect(c).toMatchObject({ pypilotHost: '192.168.1.10', rudder: true, canInterface: 'can0' })
     expect(needsRegrouping({ pypilot: {}, extras: {} })).toBe(false)
     // the rudder group of before 6 Dec 2026 is read, and saved again in extras
     const before = { pypilot: {}, rudder: { rudder: true, rudderInstance: 2 } }

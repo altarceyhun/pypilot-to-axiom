@@ -17,7 +17,7 @@ export const BEST_PRACTICE = [
   '1. Both plugins can run at the same time. This one is for the Axiom, pypilot-to-st6002 is for the ST6002.',
   '2. Each plugin needs its own NMEA 2000 address and unique number. Keep the defaults: 204 / 1851204 here, 205 / 1851205 in pypilot-to-st6002. Never give both the same value.',
   '3. Enter the same pypilot address (IP and port) in both plugins.',
-  '4. Choose the same "Auto key" and "Wind key" modes in both plugins, so every head does the same thing.',
+  '4. Choose the same "Wind key" mode in both plugins, and leave "Auto key" on compass here: Auto on the ST6002 always holds the compass heading.',
   '5. Only this plugin sends the rudder angle and handles a lost Go-To. Do not look for these settings in pypilot-to-st6002.',
   '6. Turn off signalk-raymarine-pilot-bridge and signalk-rudder-n2k: they do the same job and would get in the way.',
   '7. Try every key at anchor first, and keep another way to stop the pilot within reach.'
@@ -74,7 +74,7 @@ const waypointAdvance = choice(['confirm', 'auto', 'hold'] as const, {
 const offCourseAlarm = Type.Number({
   title: 'Off-course alarm: degrees',
   description:
-    'In Steer to heading, No Drift and Track: the Axiom shows "Pilot Off Course" when the boat stays more than this many degrees off the pilot\'s target. Not in wind mode, nor for 30 seconds after a new target, a mode change or a tack. 0: no alarm.',
+    'In Steer to heading and Track: the Axiom shows "Pilot Off Course" when the boat stays more than this many degrees off the pilot\'s target. Not in wind mode, nor for 30 seconds after a new target, a mode change or a tack. 0: no alarm.',
   default: 20,
   minimum: 0,
   maximum: 90
@@ -174,7 +174,7 @@ const headingTrackControl = Type.Boolean({
 
 const rudder = Type.Boolean({
   title: 'Send the rudder angle',
-  description: 'The rudder angle from Signal K goes to NMEA 2000, so the Axiom can show it. Turn off signalk-rudder-n2k if you use this.',
+  description: "The angle of pypilot's rudder sensor goes to NMEA 2000, so the Axiom can show it. Leave it off if another device or plugin (signalk-rudder-n2k) already sends the rudder angle.",
   default: false
 })
 
@@ -198,13 +198,6 @@ const rudderInvert = Type.Boolean({
   description: 'Turn on if the Axiom shows the rudder to port when it is to starboard.',
   default: false
 })
-
-const rudderSource = Type.Optional(
-  Type.String({
-    title: 'Rudder angle only from',
-    description: 'A Signal K source name, e.g. pypilot. Empty: any source that is not NMEA 2000.'
-  })
-)
 
 // Every setting, flat, as the plugin uses them.
 export const FlatSchema = Type.Object({
@@ -231,8 +224,7 @@ export const FlatSchema = Type.Object({
   rudder,
   rudderInstance,
   rudderInterval,
-  rudderInvert,
-  rudderSource
+  rudderInvert
 })
 export type Config = Static<typeof FlatSchema>
 
@@ -241,7 +233,7 @@ export const GROUPS = {
   keys: ['headingMode', 'windMode', 'routeLost', 'waypointAdvance'],
   alarms: ['offCourseAlarm', 'offCourseDelay', 'driveStoppedAlarm'],
   nmea2000: ['canInterface', 'preferredAddress', 'uniqueNumber', 'deviceName', 'hullType', 'sendSeatalkModeDatagram'],
-  extras: ['heading', 'headingInterval', 'attitude', 'attitudeInterval', 'headingTrackControl', 'rudder', 'rudderInstance', 'rudderInterval', 'rudderInvert', 'rudderSource']
+  extras: ['heading', 'headingInterval', 'attitude', 'attitudeInterval', 'headingTrackControl', 'rudder', 'rudderInstance', 'rudderInterval', 'rudderInvert']
 } as const
 
 // What the Admin UI shows: the settings in groups.
@@ -252,7 +244,7 @@ export const ConfigSchema = Type.Object(
     alarms: Type.Object({ offCourseAlarm, offCourseDelay, driveStoppedAlarm }, { title: 'Pilot alarms on the Axiom' }),
     nmea2000: Type.Object({ canInterface, preferredAddress, uniqueNumber, deviceName, hullType, sendSeatalkModeDatagram }, { title: 'NMEA 2000' }),
     extras: Type.Object(
-      { heading, headingInterval, attitude, attitudeInterval, headingTrackControl, rudder, rudderInstance, rudderInterval, rudderInvert, rudderSource },
+      { heading, headingInterval, attitude, attitudeInterval, headingTrackControl, rudder, rudderInstance, rudderInterval, rudderInvert },
       { title: 'Extra data for the Axiom' }
     )
   },
@@ -283,8 +275,7 @@ export const defaults: Config = {
   rudder: false,
   rudderInstance: 0,
   rudderInterval: 200,
-  rudderInvert: false,
-  rudderSource: ''
+  rudderInvert: false
 }
 
 const KEYS = new Set(Object.keys(defaults))

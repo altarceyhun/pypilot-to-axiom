@@ -114,7 +114,9 @@ export const AlarmGroup = { instrument: 0, autopilot: 1 } as const
 export const AlarmId = {
   pilotOffCourse: 20,
   pilotWaypointAdvance: 29,
-  pilotDriveStopped: 30
+  pilotDriveStopped: 30,
+  // not seen from an EV-1 yet
+  pilotRouteComplete: 35
 } as const
 
 // An alarm as the EV-1 sends it, once a second while it lasts:

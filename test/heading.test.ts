@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createRequire } from 'node:module'
-import { headingMessage, readHeading } from '../src/heading/index.js'
+import { headingMessage } from '../src/heading/index.js'
 
 const require = createRequire(import.meta.url)
 const { FromPgn } = require('@canboat/canboatjs')
@@ -23,12 +23,5 @@ describe('PGN 127250 Vessel Heading', () => {
 
   it('wraps a heading into 0 … 2π', () => {
     expect(parse(headingMessage(-0.1).data).fields.heading).toBeCloseTo(2 * Math.PI - 0.1, 3)
-  })
-
-  it('takes only finite numbers', () => {
-    expect(readHeading(1)).toBe(1)
-    expect(readHeading(null)).toBeUndefined()
-    expect(readHeading(NaN)).toBeUndefined()
-    expect(readHeading('1')).toBeUndefined()
   })
 })

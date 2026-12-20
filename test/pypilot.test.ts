@@ -128,6 +128,19 @@ describe('pypilot connection', () => {
     expect(logs).toEqual(['pypilot off-line'])
   })
 
+  it('a value is fresh only for a while, and only a number', async () => {
+    const { f, conn } = await setup({ 'rudder.angle': 4, 'imu.heading_lowpass': 70 })
+    await until(() => conn.fresh('rudder.angle', 2000) !== undefined)
+    expect(conn.fresh('rudder.angle', 2000)).toBe(4)
+    await new Promise((res) => setTimeout(res, 30))
+    expect(conn.fresh('rudder.angle', 10)).toBeUndefined()
+    // pypilot without a rudder sensor
+    f.v['rudder.angle'] = false
+    f.send(['rudder.angle'])
+    await until(() => conn.values.get('rudder.angle') === false)
+    expect(conn.fresh('rudder.angle', 2000)).toBeUndefined()
+  })
+
   it('goes off-line when pypilot goes away', async () => {
     const { f, p } = await setup()
     f.close()
@@ -181,6 +194,17 @@ describe('engaging', () => {
     expect(f.writes.at(-1)).toBe('ap.enabled=false')
   })
 
+  it('near a waypoint: gps on the course steered, on the heading when the target has swung away', async () => {
+    for (const [target, writes] of [[157, ['ap.mode=gps']], [100, ['ap.mode=gps', 'ap.heading_command=150']]] as const) {
+      const { f, p } = await setup({ 'ap.enabled': true, 'ap.mode': 'nav', 'ap.modes': ['compass', 'gps', 'nav'], 'ap.heading': 160, 'ap.heading_command': target })
+      const beat = setInterval(() => f.send(['ap.heading']), 20)
+      await p.holdCourse()
+      await until(() => f.writes.length >= writes.length)
+      clearInterval(beat)
+      expect(f.writes).toEqual(writes)
+    }
+  })
+
   it('setMode toggles gps and compass', async () => {
     const { f, p } = await setup({ 'ap.enabled': true, 'ap.heading_command': 140 })
     await p.setMode('gps')
@@ -193,6 +217,32 @@ describe('engaging', () => {
     const { f, p } = await setup({ 'ap.enabled': true, 'ap.mode': 'gps', 'ap.heading': 150, 'ap.heading_command': 150 })
     await p.routeLost()
     expect(f.writes).toEqual(['ap.mode=compass'])
+  })
+
+  // 19 Dec 2026, under way: the hold came in a turn back to a waypoint
+  // passed, and pypilot's carried-over error left the target 30° further on.
+  it('route lost in a turn: holds the heading now, not the old error', async () => {
+    const { f, p } = await setup({ 'ap.enabled': true, 'ap.mode': 'nav', 'ap.heading': 160, 'ap.heading_command': 190 })
+    const t = setInterval(() => f.send(['ap.heading']), 15)
+    await p.routeLost()
+    await until(() => f.writes.length > 1)
+    clearInterval(t)
+    expect(f.writes).toEqual(['ap.mode=compass', 'ap.heading_command=140'])
+  })
+
+  it('route lost: a key pressed meanwhile, or compass already, keeps its target', async () => {
+    const { f, p } = await setup({ 'ap.enabled': true, 'ap.mode': 'nav', 'ap.heading': 160, 'ap.heading_command': 190 })
+    const done = p.routeLost()
+    await until(() => f.writes.length > 0)
+    f.send(['ap.heading'])
+    await until(() => false)
+    f.v['ap.heading_command'] = 200
+    f.send(['ap.heading_command', 'ap.heading'])
+    await done
+    expect(f.writes).toEqual(['ap.mode=compass'])
+    const b = await setup({ 'ap.enabled': true, 'ap.mode': 'compass', 'ap.heading': 140, 'ap.heading_command': 170 })
+    await b.p.routeLost()
+    expect(b.f.writes).toEqual([])
   })
 })
 

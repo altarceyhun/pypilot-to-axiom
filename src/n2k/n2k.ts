@@ -28,10 +28,29 @@ export interface RawFrame {
 }
 
 // PGNs the bridge handles that span several CAN frames.
-const FAST_PACKET = new Set([126208, 126720, 126996, 126464, 126998])
+const FAST_PACKET = new Set([126208, 126720, 126996, 126464, 126998, 129285])
 
 export function isFastPacket(pgn: number): boolean {
   return FAST_PACKET.has(pgn)
+}
+
+// 29-bit CAN identifier of a message (PDU1 PGNs carry the destination).
+export function canId(pgn: number, prio: number, dst: number, src: number): number {
+  const pf = (pgn >> 8) & 0xff
+  const ps = pf < 240 ? dst & 0xff : pgn & 0xff
+  return (((prio & 7) << 26) | (((pgn >> 16) & 1) << 24) | (pf << 16) | (ps << 8) | (src & 0xff)) >>> 0
+}
+
+// Splits a message into fast-packet frames: sequence counter in the top
+// three bits, frame index below, the length in the first frame, the last
+// frame padded with 0xff.
+export function fastPacketFrames(data: number[], seq: number): number[][] {
+  const head = ((seq & 7) << 5)
+  const frames: number[][] = [[head, data.length, ...data.slice(0, 6)]]
+  for (let i = 6, n = 1; i < data.length; i += 7, n++) frames.push([head | n, ...data.slice(i, i + 7)])
+  const last = frames[frames.length - 1]
+  while (last.length < 8) last.push(0xff)
+  return frames
 }
 
 interface Pending {
