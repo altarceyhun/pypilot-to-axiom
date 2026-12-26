@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/altarceyhun/pypilot-to-axiom/compare/v0.2.0...v0.2.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* keep a mode chosen in Signal K or pypilot when leaving the route ([477c48f](https://github.com/altarceyhun/pypilot-to-axiom/commit/477c48f14fb9d020e59ecd07b9ae2547e1efc088))
+
 ## [0.2.0](https://github.com/altarceyhun/pypilot-to-axiom/compare/v0.1.0...v0.2.0) (2026-12-20)
 
 
