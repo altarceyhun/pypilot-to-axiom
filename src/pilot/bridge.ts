@@ -60,6 +60,8 @@ export interface PilotStatus {
   // the provider's own mode name when it reports modes (pypilot: compass,
   // gps, nav, wind, true wind)
   mode?: string | null
+  // someone chose the mode it is in, it did not fall back to it by itself
+  chosen?: boolean
   // where the boat points, in the target's reference (for the off-course
   // alarm)
   heading?: number
@@ -472,9 +474,10 @@ export class Bridge {
   // the route. pypilot then keeps steering the last bearing and after a few
   // seconds drops into gps on an old course on its own (seen at anchor on
   // 27 Nov 2026: 72° with the boat heading 134°). Two polls in a row with no
-  // destination, or engaged in another mode the bridge did not ask for, and
-  // the pilot is told to hold the current heading, as a Raymarine pilot does
-  // when it loses its nav data.
+  // destination, or engaged in another mode nobody asked for, and the pilot
+  // is told to hold the current heading, as a Raymarine pilot does when it
+  // loses its nav data. A mode chosen elsewhere (Signal K, pypilot's own
+  // page) is left alone.
   private watchRoute(): void {
     const s = this.status
     if (this.pending > 0 || this.waypointPending) return
@@ -494,6 +497,10 @@ export class Bridge {
     this.onRoute = false
     this.routeMissing = 0
     if (destination === false && this.lastDistance !== undefined && this.lastDistance < END_DISTANCE) this.routeComplete()
+    if (s.state !== 'route' && s.chosen) {
+      this.opts.log(`route left: ${s.mode ?? s.state} chosen elsewhere`)
+      return
+    }
     const why = s.state === 'route' ? 'destination gone' : `pilot left the route for ${s.state}`
     if (!this.pilot.routeLost || this.opts.routeLost === 'off') {
       this.opts.log(`route lost (${why}): left to the pilot`)

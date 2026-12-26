@@ -213,6 +213,19 @@ describe('engaging', () => {
     await expect(p.setMode('dodge')).rejects.toThrow(/no mode dodge/)
   })
 
+  it('tells a mode someone chose from one pypilot fell back to', async () => {
+    const chosen = async (init: Partial<Record<string, unknown>>) => {
+      const { p } = await setup({ 'ap.enabled': true, 'ap.mode': 'gps', ...init })
+      return (await p.status())?.chosen
+    }
+    expect(await chosen({ 'ap.preferred_mode': 'gps', 'ap.gps_and_nav_modes': true })).toBe(true)
+    expect(await chosen({ 'ap.preferred_mode': 'nav', 'ap.gps_and_nav_modes': true })).toBe(false)
+    // pypilot then changes the preferred mode from nav to gps by itself
+    expect(await chosen({ 'ap.preferred_mode': 'gps', 'ap.gps_and_nav_modes': false })).toBe(false)
+    // a pypilot without these values
+    expect(await chosen({})).toBe(false)
+  })
+
   it('route lost: back to compass, engaged', async () => {
     const { f, p } = await setup({ 'ap.enabled': true, 'ap.mode': 'gps', 'ap.heading': 150, 'ap.heading_command': 150 })
     await p.routeLost()

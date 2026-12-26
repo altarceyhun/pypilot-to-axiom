@@ -19,6 +19,9 @@ export const WATCH: Record<string, true | number> = {
   'ap.enabled': true,
   'ap.mode': true,
   'ap.modes': true,
+  // the mode someone chose; ap.mode is what pypilot makes of it
+  'ap.preferred_mode': true,
+  'ap.gps_and_nav_modes': true,
   'ap.heading': 0.5,
   'ap.heading_command': true,
   // the boat's own data, from pypilot's sensors (boat.ts)
@@ -201,6 +204,12 @@ export class PypilotPilot implements Pilot {
     return Array.isArray(m) ? m.filter((x): x is string => typeof x === 'string') : []
   }
 
+  // The mode is the one someone chose. With gps_and_nav_modes off pypilot
+  // itself changes the choice from nav to gps, so there it says nothing.
+  private get chosen(): boolean {
+    return this.mode !== null && this.v('ap.preferred_mode') === this.mode && this.v('ap.gps_and_nav_modes') !== false
+  }
+
   // A pypilot setting for the Axiom's set-up page, in pypilot's units.
   setting(name: string): number | undefined {
     return this.num(name)
@@ -239,6 +248,7 @@ export class PypilotPilot implements Pilot {
       target: (this.settling !== undefined && this.settling === mode) || command === undefined ? null : command * DEG,
       targetReference: mode === 'compass' ? 'magnetic' : 'true',
       mode,
+      chosen: this.chosen,
       // pypilot's heading in the mode's own reference, as the target
       heading: heading === undefined ? undefined : heading * DEG,
       tacking: typeof tack === 'string' && tack !== 'none',

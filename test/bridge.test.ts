@@ -436,6 +436,36 @@ describe('route watch', () => {
     expect(r.calls).toEqual(['routeLost'])
   })
 
+  // 26 Dec 2026, under way: gps chosen in Signal K was turned into compass.
+  it('leaves a mode chosen elsewhere alone, and watches again once back on the route', async () => {
+    for (const state of ['gps', 'wind']) {
+      const r = onRoute()
+      await r.bridge.poll()
+      r.set({ state, engaged: true, target: 134 * DEG, chosen: true })
+      for (let i = 0; i < 4; i++) await r.bridge.poll()
+      await flush()
+      expect(r.calls).toEqual([])
+      r.set({ state: 'route', engaged: true, target: 118 * DEG, chosen: true })
+      await r.bridge.poll()
+      r.set({ state: 'gps', engaged: true, target: 72 * DEG, chosen: false })
+      await r.bridge.poll()
+      await r.bridge.poll()
+      await flush()
+      expect(r.calls).toEqual(['routeLost'])
+    }
+  })
+
+  it('a chosen route that loses its destination is still a lost route', async () => {
+    const r = onRoute()
+    r.set({ state: 'route', engaged: true, target: 118 * DEG, chosen: true })
+    await r.bridge.poll()
+    r.drop()
+    await r.bridge.poll()
+    await r.bridge.poll()
+    await flush()
+    expect(r.calls).toEqual(['routeLost'])
+  })
+
   it('leaves a mode the head asked for alone', async () => {
     const r = onRoute()
     await r.bridge.poll()
